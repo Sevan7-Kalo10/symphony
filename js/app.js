@@ -1,7 +1,7 @@
-import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=15";
-import { PianoRoll } from "./roll.js?v=15";
-import { notesToMidi, parseMidi } from "./midi.js?v=15";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=15";
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=16";
+import { PianoRoll } from "./roll.js?v=16";
+import { notesToMidi, parseMidi } from "./midi.js?v=16";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=16";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;
@@ -71,6 +71,9 @@ const state = loadProject() || {
   showAll: false,
   playFrom: 0,
 };
+
+// 存档里没有 playFrom（旧版本），补齐成 0，否则播放起点是 undefined，音符全排不上。
+state.playFrom = Number(state.playFrom) || 0;
 
 tempoInput.value = state.tempo;
 snapSelect.value = String(state.snap);
