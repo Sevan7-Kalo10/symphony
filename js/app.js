@@ -1,7 +1,7 @@
-import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=13";
-import { PianoRoll } from "./roll.js?v=13";
-import { notesToMidi, parseMidi } from "./midi.js?v=13";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument, instrumentFullName, resolveInstrument } from "./instruments.js?v=14";
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=15";
+import { PianoRoll } from "./roll.js?v=15";
+import { notesToMidi, parseMidi } from "./midi.js?v=15";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=15";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;
@@ -162,27 +162,86 @@ async function ensureInstruments(tracks = state.tracks) {
   });
 }
 
-// 乐器候选表只建一次：按分类分组排好，输入时既能按名字匹配也能按分类筛。
-let instOptionsReady = false;
-function ensureInstrumentOptions() {
-  if (instOptionsReady) return;
-  instOptionsReady = true;
+// 乐器菜单：点轨道上的乐器按钮弹出，按分类分组，顶上一条搜索框。
+let instMenuEl = null;
+
+function instrumentGroups() {
   const groups = [];
   for (const id of INSTRUMENT_IDS) {
     const g = INSTRUMENTS[id].group || "其他";
     if (!groups.includes(g)) groups.push(g);
   }
-  const list = document.createElement("datalist");
-  list.id = "inst-options";
-  for (const g of groups) {
-    for (const id of INSTRUMENT_IDS) {
-      if ((INSTRUMENTS[id].group || "其他") !== g) continue;
-      const opt = document.createElement("option");
-      opt.value = instrumentFullName(id);
-      list.append(opt);
+  return groups;
+}
+
+function openInstrumentMenu(anchor, current, onPick) {
+  const menu = instMenuEl || buildInstrumentMenu();
+  menu.hidden = false;
+  const search = menu.querySelector(".inst-search");
+  search.value = "";
+  renderInstrumentList(menu, current, "", (id) => {
+    menu.hidden = true;
+    onPick(id);
+  });
+  const r = anchor.getBoundingClientRect();
+  menu.style.left = Math.min(r.left, window.innerWidth - 210) + "px";
+  menu.style.top = r.bottom + 4 + "px";
+  search.focus();
+}
+
+function buildInstrumentMenu() {
+  const menu = document.createElement("div");
+  menu.className = "inst-menu";
+  menu.hidden = true;
+  const search = document.createElement("input");
+  search.className = "inst-search";
+  search.placeholder = "搜索乐器或分类";
+  const list = document.createElement("div");
+  list.className = "inst-list";
+  menu.append(search, list);
+  document.body.append(menu);
+  menu.addEventListener("mousedown", (e) => e.stopPropagation());
+  document.addEventListener("mousedown", () => { menu.hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
+  search.addEventListener("input", () => {
+    renderInstrumentList(menu, menu.dataset.current, search.value, menu._onPick);
+  });
+  instMenuEl = menu;
+  return menu;
+}
+
+function renderInstrumentList(menu, current, query, onPick) {
+  menu.dataset.current = current || "";
+  menu._onPick = onPick;
+  const list = menu.querySelector(".inst-list");
+  list.innerHTML = "";
+  const q = String(query || "").trim().toLowerCase();
+  let any = false;
+  for (const g of instrumentGroups()) {
+    const ids = INSTRUMENT_IDS.filter((id) => {
+      if ((INSTRUMENTS[id].group || "其他") !== g) return false;
+      return !q || INSTRUMENTS[id].name.toLowerCase().includes(q) || g.toLowerCase().includes(q);
+    });
+    if (!ids.length) continue;
+    any = true;
+    const head = document.createElement("div");
+    head.className = "inst-group";
+    head.textContent = g;
+    list.append(head);
+    for (const id of ids) {
+      const item = document.createElement("div");
+      item.className = "inst-item" + (id === current ? " on" : "");
+      item.textContent = INSTRUMENTS[id].name;
+      item.addEventListener("click", () => onPick(id));
+      list.append(item);
     }
   }
-  document.body.append(list);
+  if (!any) {
+    const empty = document.createElement("div");
+    empty.className = "inst-empty";
+    empty.textContent = "没有匹配的乐器";
+    list.append(empty);
+  }
 }
 
 function renderTrackList() {
@@ -209,22 +268,19 @@ function renderTrackList() {
       saveProject();
     });
 
-    ensureInstrumentOptions();
-    const select = document.createElement("input");
-    select.className = "track-name inst-picker";
-    select.setAttribute("list", "inst-options");
-    select.value = instrumentFullName(track.instrument);
-    select.title = "乐器，可输入名称或分类筛选";
-    select.addEventListener("change", () => {
-      const id = resolveInstrument(select.value);
-      if (!id) {
-        select.value = instrumentFullName(track.instrument);
-        return;
-      }
-      track.instrument = id;
-      select.value = instrumentFullName(id);
-      saveProject();
-      if (player.playing) stopPlayback();
+    const picker = document.createElement("button");
+    picker.type = "button";
+    picker.className = "inst-btn";
+    picker.textContent = getInstrument(track.instrument).name;
+    picker.title = "换乐器";
+    picker.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openInstrumentMenu(picker, track.instrument, (id) => {
+        track.instrument = id;
+        saveProject();
+        if (player.playing) stopPlayback();
+        renderTrackList();
+      });
     });
 
     const mute = document.createElement("button");
@@ -259,7 +315,7 @@ function renderTrackList() {
       renderTrackList();
     });
 
-    row.append(swatch, name, select, mute, solo, del);
+    row.append(swatch, name, picker, mute, solo, del);
     trackListEl.append(row);
   });
 }

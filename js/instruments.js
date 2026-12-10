@@ -137,30 +137,6 @@ export function instrumentLabel(id) {
   return (INSTRUMENTS[id] || INSTRUMENTS.piano).name;
 }
 
-// 「名称（分类）」形式的全名，乐器选择框就显示它，顺带能按分类搜。
-export function instrumentFullName(id) {
-  const def = INSTRUMENTS[id] || INSTRUMENTS.piano;
-  return def.group ? `${def.name}（${def.group}）` : def.name;
-}
-
-// 从显示名反查 id，也接受只输名称、只输分类或乱输。
-export function resolveInstrument(text) {
-  const q = String(text || "").trim().toLowerCase();
-  if (!q) return null;
-  for (const id of INSTRUMENT_IDS) {
-    if (id.toLowerCase() === q || INSTRUMENTS[id].name === q) return id;
-  }
-  for (const id of INSTRUMENT_IDS) {
-    const def = INSTRUMENTS[id];
-    if (instrumentFullName(id) === String(text).trim()) return id;
-  }
-  const loose = INSTRUMENT_IDS.filter((id) => {
-    const def = INSTRUMENTS[id];
-    return def.name.includes(q) || (def.group || "").includes(q);
-  });
-  return loose.length === 1 ? loose[0] : null;
-}
-
 // 运行时注册表。以后做「导入音频当乐器」时，把检测出的根音和采样地址
 // 组装成和上面同形状的定义，调 registerInstrument 注册，再把轨道的
 // instrument 指向这个 id 即可，播放与导出不需要改。

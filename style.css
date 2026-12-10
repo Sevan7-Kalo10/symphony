@@ -77,7 +77,62 @@ input[type="number"], select {
   padding: 1px 2px;
 }
 
-.inst-picker { width: 128px; padding: 1px 2px; }
+.inst-btn {
+  width: 96px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inst-menu {
+  position: fixed;
+  z-index: 50;
+  width: 200px;
+  max-height: 340px;
+  display: flex;
+  flex-direction: column;
+  background: #23252c;
+  border: 1px solid #3a3d47;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  padding: 6px;
+}
+
+.inst-menu[hidden] { display: none; }
+
+.inst-search {
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 3px 6px;
+  background: #1b1c21;
+  border: 1px solid #3a3d47;
+  border-radius: 4px;
+  color: #d8d8d8;
+  font: inherit;
+}
+
+.inst-list { overflow-y: auto; }
+
+.inst-group {
+  padding: 6px 6px 3px;
+  font-size: 11px;
+  color: #8b8f9a;
+}
+
+.inst-item {
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.inst-item:hover { background: #33363f; }
+.inst-item.on { color: #e8b45a; }
+
+.inst-empty {
+  padding: 8px 10px;
+  color: #8b8f9a;
+}
 
 .track button { padding: 1px 6px; }
 .track button.on { background: #e8b45a; color: #1b1c21; border-color: #e8b45a; }
