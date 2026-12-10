@@ -1,0 +1,54 @@
+# Symphony
+
+浏览器里的钢琴卷帘音序器。纯前端（HTML/JS/CSS）＋ 一个本地 Python 静态服务器，没有构建步骤，没有框架，没有依赖。
+
+## 跑起来
+
+双击 `启动.bat`（Windows），或者：
+
+```
+python server.py
+```
+
+然后打开 http://127.0.0.1:8123/
+
+需要 Python 3.8+，只用标准库。浏览器用 Chrome/Edge。
+
+## 有什么
+
+- 钢琴卷帘编辑，多轨，每轨独立颜色
+- 八件采样乐器：钢琴、小提琴、大提琴、长笛、单簧管、吉他、贝斯、马林巴
+- MIDI 导入 / 导出
+- 离线渲染导出 WAV
+- 合轨、Alt 叠音、Alt+数字与 `[` `]` 切轨
+
+## 控制接口
+
+页面把控制器挂在 `window.symphony` 上。服务端 `/api/commands` 是个队列，页面每 400ms 拉一次并执行——可以在外部程序里直接往开着的页面推谱：
+
+```
+curl -X POST http://127.0.0.1:8123/api/commands -d '[{"cmd":"..."}]'
+```
+
+这样别处的脚本或 AI 就能操作这台琴。
+
+## 结构
+
+```
+index.html      页面骨架
+style.css       样式
+js/instruments.js  乐器与采样表
+js/audio.js     采样播放、离线渲染
+js/roll.js      钢琴卷帘
+js/midi.js      MIDI 读写
+js/app.js       主逻辑、window.symphony
+server.py       静态服务 + 指令队列
+samples/        采样（mp3）
+test/           开发期的截图与冒烟脚本
+```
+
+## 还没做
+
+- 音频文件直接导入当乐器（`registerInstrument` 接口已留，含音高自动判定）
+- 时间签名——12/8 的小节线现在仍按 4/4 画
+- 公开域名 + 本机桥，让外部 AI 接进来
