@@ -1,7 +1,7 @@
 import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=13";
 import { PianoRoll } from "./roll.js?v=13";
 import { notesToMidi, parseMidi } from "./midi.js?v=13";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=13";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument, instrumentFullName, resolveInstrument } from "./instruments.js?v=14";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;
@@ -162,6 +162,29 @@ async function ensureInstruments(tracks = state.tracks) {
   });
 }
 
+// 乐器候选表只建一次：按分类分组排好，输入时既能按名字匹配也能按分类筛。
+let instOptionsReady = false;
+function ensureInstrumentOptions() {
+  if (instOptionsReady) return;
+  instOptionsReady = true;
+  const groups = [];
+  for (const id of INSTRUMENT_IDS) {
+    const g = INSTRUMENTS[id].group || "其他";
+    if (!groups.includes(g)) groups.push(g);
+  }
+  const list = document.createElement("datalist");
+  list.id = "inst-options";
+  for (const g of groups) {
+    for (const id of INSTRUMENT_IDS) {
+      if ((INSTRUMENTS[id].group || "其他") !== g) continue;
+      const opt = document.createElement("option");
+      opt.value = instrumentFullName(id);
+      list.append(opt);
+    }
+  }
+  document.body.append(list);
+}
+
 function renderTrackList() {
   trackListEl.innerHTML = "";
   state.tracks.forEach((track, i) => {
@@ -186,16 +209,20 @@ function renderTrackList() {
       saveProject();
     });
 
-    const select = document.createElement("select");
-    for (const id of INSTRUMENT_IDS) {
-      const opt = document.createElement("option");
-      opt.value = id;
-      opt.textContent = INSTRUMENTS[id].name;
-      select.append(opt);
-    }
-    select.value = track.instrument;
+    ensureInstrumentOptions();
+    const select = document.createElement("input");
+    select.className = "track-name inst-picker";
+    select.setAttribute("list", "inst-options");
+    select.value = instrumentFullName(track.instrument);
+    select.title = "乐器，可输入名称或分类筛选";
     select.addEventListener("change", () => {
-      track.instrument = select.value;
+      const id = resolveInstrument(select.value);
+      if (!id) {
+        select.value = instrumentFullName(track.instrument);
+        return;
+      }
+      track.instrument = id;
+      select.value = instrumentFullName(id);
       saveProject();
       if (player.playing) stopPlayback();
     });

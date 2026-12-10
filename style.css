@@ -77,7 +77,7 @@ input[type="number"], select {
   padding: 1px 2px;
 }
 
-.track select { width: auto; padding: 1px 2px; }
+.inst-picker { width: 128px; padding: 1px 2px; }
 
 .track button { padding: 1px 6px; }
 .track button.on { background: #e8b45a; color: #1b1c21; border-color: #e8b45a; }
