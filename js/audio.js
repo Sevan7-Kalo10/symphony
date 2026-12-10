@@ -1,5 +1,5 @@
 // 多音色采样播放。每个乐器按最近的根音变调。
-import { getInstrument } from "./instruments.js?v=16";
+import { getInstrument } from "./instruments.js?v=17";
 
 export class InstrumentBank {
   constructor() {

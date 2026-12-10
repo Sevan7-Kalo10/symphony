@@ -1,6 +1,6 @@
-const LOW_PITCH = 36;   // C2
-const HIGH_PITCH = 96;  // C7
 const PPB = 56;         // 每拍像素
+const DEFAULT_LOW = 36;   // C2
+const DEFAULT_HIGH = 96;  // C7
 
 const BLACK = new Set([1, 3, 6, 8, 10]);
 
@@ -28,6 +28,8 @@ export class PianoRoll {
     this.totalBeats = 64;
     this.rowH = rowHeight;
     this.keyW = rowHeight * 5;
+    this.low = DEFAULT_LOW;
+    this.high = DEFAULT_HIGH;
 
     canvas.addEventListener("pointerdown", (e) => this.pointerDown(e));
     canvas.addEventListener("pointermove", (e) => this.pointerMove(e));
@@ -40,7 +42,7 @@ export class PianoRoll {
 
   resizeCanvas() {
     this.width = this.keyW + this.totalBeats * PPB;
-    this.height = (HIGH_PITCH - LOW_PITCH + 1) * this.rowH;
+    this.height = (this.high - this.low + 1) * this.rowH;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(this.width * dpr);
     this.canvas.height = Math.round(this.height * dpr);
@@ -54,6 +56,16 @@ export class PianoRoll {
     const next = Math.max(64, Math.ceil(beats));
     if (next === this.totalBeats) return;
     this.totalBeats = next;
+    this.resizeCanvas();
+  }
+
+  // 卷帘只画当前乐器能发出的音，乐器换了范围跟着换。
+  setRange(low, high) {
+    const lo = Math.max(0, Math.min(127, Number(low)));
+    const hi = Math.max(lo, Math.min(127, Number(high)));
+    if (lo === this.low && hi === this.high) return;
+    this.low = lo;
+    this.high = hi;
     this.resizeCanvas();
   }
 
@@ -89,7 +101,7 @@ export class PianoRoll {
   }
 
   pitchOf(y) {
-    return Math.max(LOW_PITCH, Math.min(HIGH_PITCH, HIGH_PITCH - Math.floor(y / this.rowH)));
+    return Math.max(this.low, Math.min(this.high, this.high - Math.floor(y / this.rowH)));
   }
 
   snapBeat(beat) {
@@ -221,8 +233,8 @@ export class PianoRoll {
     g.fillRect(0, 0, this.width, this.height);
 
     // 行底色
-    for (let p = LOW_PITCH; p <= HIGH_PITCH; p += 1) {
-      const y = (HIGH_PITCH - p) * rowH;
+    for (let p = this.low; p <= this.high; p += 1) {
+      const y = (this.high - p) * rowH;
       if (isBlack(p)) {
         g.fillStyle = "#202229";
         g.fillRect(keyW, y, this.width - keyW, rowH);
@@ -257,8 +269,8 @@ export class PianoRoll {
     // 琴键
     g.fillStyle = "#2b2e36";
     g.fillRect(0, 0, keyW, this.height);
-    for (let p = LOW_PITCH; p <= HIGH_PITCH; p += 1) {
-      const y = (HIGH_PITCH - p) * rowH;
+    for (let p = this.low; p <= this.high; p += 1) {
+      const y = (this.high - p) * rowH;
       g.fillStyle = isBlack(p) ? "#181a1f" : "#e7e7e7";
       g.fillRect(0, y, keyW - 1, rowH - 1);
       if (!isBlack(p) && p % 12 === 0) {
@@ -268,15 +280,28 @@ export class PianoRoll {
       }
     }
 
+    // 同一拍上超过六个音的和弦：吉他这类一只手按不出来，标红提醒
+    const crowded = new Set();
+    const byStart = new Map();
+    for (const n of this.notes) {
+      const key = n.start.toFixed(4);
+      if (!byStart.has(key)) byStart.set(key, []);
+      byStart.get(key).push(n);
+    }
+    for (const group of byStart.values()) {
+      if (group.length > 6) for (const n of group) crowded.add(n);
+    }
+
+    const rowY = (pitch) => Math.max(0, Math.min(this.height - rowH, (this.high - pitch) * rowH));
+
     // 其他轨道的音符（淡色）
     g.globalAlpha = 0.35;
     for (const group of this.ghosts) {
       g.fillStyle = group.color;
       for (const n of group.notes) {
         const x = keyW + n.start * PPB;
-        const y = (HIGH_PITCH - n.pitch) * rowH;
         const w = Math.max(6, n.dur * PPB - 1);
-        g.fillRect(x, y + 1, w, rowH - 2);
+        g.fillRect(x, rowY(n.pitch) + 1, w, rowH - 2);
       }
     }
     g.globalAlpha = 1;
@@ -284,12 +309,15 @@ export class PianoRoll {
     // 当前轨道的音符
     for (const n of this.notes) {
       const x = keyW + n.start * PPB;
-      const y = (HIGH_PITCH - n.pitch) * rowH;
+      const y = rowY(n.pitch);
       const w = Math.max(6, n.dur * PPB - 1);
-      g.fillStyle = n === this.selected ? "#f3d9a4" : this.color;
+      const outOfRange = n.pitch < this.low || n.pitch > this.high;
+      g.fillStyle = n === this.selected ? "#f3d9a4" : outOfRange ? "#8a5a5a" : this.color;
       g.fillRect(x, y + 1, w, rowH - 2);
-      g.strokeStyle = n === this.selected ? "#fff2d0" : "rgba(0,0,0,0.35)";
+      g.strokeStyle = crowded.has(n) ? "#e05252" : n === this.selected ? "#fff2d0" : "rgba(0,0,0,0.35)";
+      g.lineWidth = crowded.has(n) ? 2 : 1;
       g.strokeRect(x + 0.5, y + 1.5, w - 1, rowH - 3);
+      g.lineWidth = 1;
     }
   }
 }

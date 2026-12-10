@@ -1,7 +1,7 @@
-import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=16";
-import { PianoRoll } from "./roll.js?v=16";
-import { notesToMidi, parseMidi } from "./midi.js?v=16";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=16";
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=17";
+import { PianoRoll } from "./roll.js?v=17";
+import { notesToMidi, parseMidi } from "./midi.js?v=17";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=17";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;
@@ -131,6 +131,8 @@ timelineEl.addEventListener("pointercancel", () => { scrubbing = false; });
 function refreshRoll() {
   const i = state.activeTrack;
   roll.setColor(trackColor(i));
+  const def = getInstrument(active().instrument);
+  if (def.range) roll.setRange(def.range[0], def.range[1]);
   const end = state.tracks.reduce((m, t) => t.notes.reduce((mm, n) => Math.max(mm, n.start + n.dur), m), 0);
   roll.setTotalBeats(end + 8);
   roll.setNotes(active().notes);
@@ -283,6 +285,7 @@ function renderTrackList() {
         saveProject();
         if (player.playing) stopPlayback();
         renderTrackList();
+        refreshRoll();
       });
     });
 
@@ -426,6 +429,37 @@ showAllBtn.addEventListener("click", () => {
   state.showAll = !state.showAll;
   saveProject();
   refreshRoll();
+});
+
+// 换乐器之后，超出音域的音整体移八度回来；顺手数一下按不下的和弦。
+document.getElementById("fitRange").addEventListener("click", () => {
+  let moved = 0;
+  let dense = 0;
+  for (const t of state.tracks) {
+    const def = getInstrument(t.instrument);
+    if (!def.range) continue;
+    const [lo, hi] = def.range;
+    for (const n of t.notes) {
+      let p = n.pitch;
+      while (p < lo) p += 12;
+      while (p > hi) p -= 12;
+      if (p !== n.pitch) {
+        n.pitch = Math.max(0, Math.min(127, p));
+        moved += 1;
+      }
+    }
+    const byStart = new Map();
+    for (const n of t.notes) {
+      const key = n.start.toFixed(4);
+      byStart.set(key, (byStart.get(key) || 0) + 1);
+    }
+    for (const count of byStart.values()) if (count > 6) dense += 1;
+  }
+  saveProject();
+  refreshRoll();
+  const parts = [moved ? `移了 ${moved} 个音` : "音域内，没动"];
+  if (dense) parts.push(`${dense} 处和弦超过六音（红框）`);
+  statusEl.textContent = parts.join("；");
 });
 
 document.getElementById("clear").addEventListener("click", () => {
@@ -605,6 +639,7 @@ window.symphony = {
     if (!state.tracks[i]) return;
     state.tracks[i].instrument = hasInstrument(id) ? id : "piano";
     renderTrackList();
+    refreshRoll();
     saveProject();
   },
   setNotes(i, notes) {
