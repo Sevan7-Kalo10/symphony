@@ -1,0 +1,588 @@
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=13";
+import { PianoRoll } from "./roll.js?v=13";
+import { notesToMidi, parseMidi } from "./midi.js?v=13";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=13";
+
+const STORAGE_KEY = "symphony-project-v2";
+const PPB = 56;
+
+const statusEl = document.getElementById("status");
+const playBtn = document.getElementById("play");
+const stopBtn = document.getElementById("stop");
+const tempoInput = document.getElementById("tempo");
+const snapSelect = document.getElementById("snap");
+const rowHInput = document.getElementById("rowH");
+const playhead = document.getElementById("playhead");
+const trackListEl = document.getElementById("trackList");
+const midiFileInput = document.getElementById("midiFile");
+const timelineEl = document.getElementById("timeline");
+const tHead = document.getElementById("tHead");
+const showAllBtn = document.getElementById("showAll");
+
+const TRACK_COLORS = ["#5b9e7c", "#e8b45a", "#6aa9e0", "#c77dd8", "#e07a7a", "#62c7c0", "#b0c46a", "#d89a6a"];
+
+function trackColor(i) {
+  return TRACK_COLORS[i % TRACK_COLORS.length];
+}
+
+const bank = new InstrumentBank();
+const player = new Player(bank);
+
+function newTrack(name = "轨道", instrument = "piano") {
+  return { name, instrument, notes: [], mute: false, solo: false };
+}
+
+function loadProject() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("symphony-project-v1");
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    let tracks = Array.isArray(data.tracks) ? data.tracks : null;
+    if (!tracks && Array.isArray(data.notes)) {
+      tracks = [{ name: "钢琴", instrument: "piano", notes: data.notes, mute: false, solo: false }];
+    }
+    if (!tracks || !tracks.length) return null;
+    tracks = tracks.map((t, i) => ({
+      name: t.name || "轨道 " + (i + 1),
+      instrument: hasInstrument(t.instrument) ? t.instrument : "piano",
+      notes: Array.isArray(t.notes) ? t.notes : [],
+      mute: !!t.mute,
+      solo: !!t.solo,
+    }));
+    return {
+      tempo: Number(data.tempo) || 100,
+      snap: Number(data.snap) || 0.25,
+      rowHeight: Number(data.rowHeight) || 13,
+      tracks,
+        activeTrack: Math.min(Number(data.activeTrack) || 0, tracks.length - 1),
+      showAll: !!data.showAll,
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+const state = loadProject() || {
+  tempo: 100,
+  snap: 0.25,
+  rowHeight: 13,
+  tracks: [newTrack("钢琴")],
+  activeTrack: 0,
+  showAll: false,
+  playFrom: 0,
+};
+
+tempoInput.value = state.tempo;
+snapSelect.value = String(state.snap);
+rowHInput.value = state.rowHeight;
+
+const roll = new PianoRoll(document.getElementById("roll"), {
+  onChange: saveProject,
+  onPreview: previewNote,
+  rowHeight: state.rowHeight,
+});
+roll.setSnap(state.snap);
+refreshRoll();
+
+function active() {
+  return state.tracks[state.activeTrack];
+}
+
+function songEnd() {
+  return state.tracks.reduce((m, t) => t.notes.reduce((mm, n) => Math.max(mm, n.start + n.dur), m), 0);
+}
+
+function updateTimeline(beat) {
+  const end = songEnd();
+  tHead.style.left = (end > 0 ? Math.max(0, Math.min(1, beat / end)) : 0) * 100 + "%";
+}
+
+function seekTo(beat) {
+  const end = songEnd();
+  if (end <= 0) return;
+  const wasPlaying = player.playing;
+  if (wasPlaying) {
+    player.stop();
+    cancelAnimationFrame(rafId);
+    playhead.style.display = "none";
+    playBtn.textContent = "播放";
+  }
+  state.playFrom = Math.max(0, Math.min(end, beat));
+  updateTimeline(state.playFrom);
+  if (wasPlaying) startPlayback();
+}
+
+let scrubbing = false;
+timelineEl.addEventListener("pointerdown", (e) => {
+  scrubbing = true;
+  timelineEl.setPointerCapture(e.pointerId);
+  seekTo((e.offsetX / timelineEl.clientWidth) * songEnd());
+});
+timelineEl.addEventListener("pointermove", (e) => {
+  if (!scrubbing) return;
+  seekTo((e.offsetX / timelineEl.clientWidth) * songEnd());
+});
+timelineEl.addEventListener("pointerup", () => { scrubbing = false; });
+timelineEl.addEventListener("pointercancel", () => { scrubbing = false; });
+
+function refreshRoll() {
+  const i = state.activeTrack;
+  roll.setColor(trackColor(i));
+  const end = state.tracks.reduce((m, t) => t.notes.reduce((mm, n) => Math.max(mm, n.start + n.dur), m), 0);
+  roll.setTotalBeats(end + 8);
+  roll.setNotes(active().notes);
+  roll.setGhosts(state.showAll
+    ? state.tracks.map((t, j) => ({ notes: t.notes, color: trackColor(j) })).filter((_, j) => j !== i)
+    : []);
+  showAllBtn.classList.toggle("on", state.showAll);
+}
+
+function saveProject() {
+  state.tempo = Math.max(30, Math.min(240, Number(tempoInput.value) || 100));
+  state.snap = roll.snap;
+  state.rowHeight = roll.rowH;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    tempo: state.tempo,
+    snap: state.snap,
+    rowHeight: state.rowHeight,
+    tracks: state.tracks,
+    activeTrack: state.activeTrack,
+    showAll: state.showAll,
+  }));
+}
+
+function usedInstruments(tracks = state.tracks) {
+  return [...new Set(audibleTracks(tracks).map((t) => t.instrument))];
+}
+
+async function ensureInstruments(tracks = state.tracks) {
+  const ids = usedInstruments(tracks);
+  await bank.loadAll(ids, (id, done, total) => {
+    statusEl.textContent = `${getInstrument(id).name} 采样 ${done}/${total}`;
+  });
+}
+
+function renderTrackList() {
+  trackListEl.innerHTML = "";
+  state.tracks.forEach((track, i) => {
+    const row = document.createElement("div");
+    row.className = "track" + (i === state.activeTrack ? " active" : "");
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("button, select, input")) return;
+      selectTrack(i);
+    });
+
+    const swatch = document.createElement("span");
+    swatch.className = "track-swatch";
+    swatch.style.background = trackColor(i);
+    swatch.title = "切到这条轨";
+
+    const name = document.createElement("input");
+    name.className = "track-name";
+    name.value = track.name;
+    name.addEventListener("change", () => {
+      track.name = name.value.trim() || "轨道 " + (i + 1);
+      name.value = track.name;
+      saveProject();
+    });
+
+    const select = document.createElement("select");
+    for (const id of INSTRUMENT_IDS) {
+      const opt = document.createElement("option");
+      opt.value = id;
+      opt.textContent = INSTRUMENTS[id].name;
+      select.append(opt);
+    }
+    select.value = track.instrument;
+    select.addEventListener("change", () => {
+      track.instrument = select.value;
+      saveProject();
+      if (player.playing) stopPlayback();
+    });
+
+    const mute = document.createElement("button");
+    mute.textContent = "M";
+    mute.className = track.mute ? "on" : "";
+    mute.title = "静音";
+    mute.addEventListener("click", () => {
+      track.mute = !track.mute;
+      saveProject();
+      renderTrackList();
+    });
+
+    const solo = document.createElement("button");
+    solo.textContent = "S";
+    solo.className = track.solo ? "on" : "";
+    solo.title = "独奏";
+    solo.addEventListener("click", () => {
+      track.solo = !track.solo;
+      saveProject();
+      renderTrackList();
+    });
+
+    const del = document.createElement("button");
+    del.textContent = "×";
+    del.title = "删除轨道";
+    del.addEventListener("click", () => {
+      if (state.tracks.length <= 1) return;
+      state.tracks.splice(i, 1);
+      if (state.activeTrack >= state.tracks.length) state.activeTrack = state.tracks.length - 1;
+      refreshRoll();
+      saveProject();
+      renderTrackList();
+    });
+
+    row.append(swatch, name, select, mute, solo, del);
+    trackListEl.append(row);
+  });
+}
+
+function selectTrack(i) {
+  state.activeTrack = i;
+  refreshRoll();
+  saveProject();
+  renderTrackList();
+  stopPlayback();
+}
+
+function addTrack() {
+  state.tracks.push(newTrack("轨道 " + (state.tracks.length + 1)));
+  selectTrack(state.tracks.length - 1);
+}
+
+let rafId = 0;
+
+function previewNote(pitch) {
+  const inst = active().instrument;
+  bank.load(inst).then(() => {
+    const ctx = bank.ctx;
+    bank.scheduleNote(ctx, ctx.destination, { pitch, start: 0, dur: 0.8, vel: 0.8 }, inst, 1, ctx.currentTime + 0.02, 0);
+  }).catch(() => {});
+}
+
+function tick() {
+  if (!player.playing) return;
+  const tempo = Number(tempoInput.value) || 100;
+  const beat = player.positionBeat(tempo);
+  const endBeat = state.tracks.reduce((m, t) => t.notes.reduce((mm, n) => Math.max(mm, n.start + n.dur), m), 0);
+  if (beat > endBeat + 0.25) {
+    stopPlayback();
+    return;
+  }
+  playhead.style.display = "block";
+  playhead.style.left = roll.keyW + beat * PPB + "px";
+  updateTimeline(beat);
+  rafId = requestAnimationFrame(tick);
+}
+
+async function startPlayback() {
+  if (!state.tracks.some((t) => t.notes.length)) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  try {
+    await ensureInstruments();
+  } catch (e) {
+    statusEl.textContent = "采样加载失败：" + e.message;
+    return;
+  }
+  if (state.playFrom >= songEnd()) state.playFrom = 0;
+  await player.play(state.tracks, Number(tempoInput.value) || 100, state.playFrom);
+  playBtn.textContent = "暂停";
+  playhead.style.display = "block";
+  cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(tick);
+}
+
+function stopPlayback() {
+  if (player.playing) {
+    const tempo = Number(tempoInput.value) || 100;
+    state.playFrom = Math.max(0, Math.min(player.positionBeat(tempo), songEnd()));
+  }
+  player.stop();
+  cancelAnimationFrame(rafId);
+  playhead.style.display = "none";
+  playBtn.textContent = "播放";
+  updateTimeline(state.playFrom);
+}
+
+playBtn.addEventListener("click", () => {
+  if (player.playing) stopPlayback();
+  else startPlayback();
+});
+stopBtn.addEventListener("click", stopPlayback);
+
+tempoInput.addEventListener("change", () => {
+  const tempo = Math.max(30, Math.min(240, Number(tempoInput.value) || 100));
+  tempoInput.value = tempo;
+  saveProject();
+  if (player.playing) {
+    const beat = player.positionBeat(tempo);
+    player.play(state.tracks, tempo, beat);
+  }
+});
+
+snapSelect.addEventListener("change", () => {
+  roll.setSnap(Number(snapSelect.value));
+  saveProject();
+});
+
+rowHInput.addEventListener("change", () => {
+  const h = Math.max(8, Math.min(24, Number(rowHInput.value) || 13));
+  rowHInput.value = h;
+  roll.setRowHeight(h);
+  saveProject();
+});
+
+document.getElementById("addTrack").addEventListener("click", addTrack);
+
+showAllBtn.addEventListener("click", () => {
+  state.showAll = !state.showAll;
+  saveProject();
+  refreshRoll();
+});
+
+document.getElementById("clear").addEventListener("click", () => {
+  const track = active();
+  if (!track.notes.length) return;
+  if (!confirm(`清空「${track.name}」的所有音符？`)) return;
+  track.notes.length = 0;
+  roll.selected = null;
+  stopPlayback();
+  saveProject();
+  roll.draw();
+});
+
+document.getElementById("exportWav").addEventListener("click", async () => {
+  if (!state.tracks.some((t) => t.notes.length)) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  statusEl.textContent = "渲染中…";
+  try {
+    await ensureInstruments();
+    const blob = await renderWav(bank, state.tracks, Number(tempoInput.value) || 100);
+    download(blob, "symphony-" + stamp() + ".wav");
+    statusEl.textContent = "wav 已导出";
+  } catch (e) {
+    statusEl.textContent = "导出失败：" + e.message;
+  }
+});
+
+document.getElementById("exportMidi").addEventListener("click", () => {
+  if (!state.tracks.some((t) => t.notes.length)) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  const data = notesToMidi(state.tracks, Number(tempoInput.value) || 100);
+  download(new Blob([data], { type: "audio/midi" }), "symphony-" + stamp() + ".mid");
+  statusEl.textContent = "MIDI 已导出";
+});
+
+document.getElementById("importMidi").addEventListener("click", () => midiFileInput.click());
+
+async function importMidiFile(file) {
+  try {
+    const parsed = parseMidi(await file.arrayBuffer());
+    if (!parsed.tracks.length) {
+      statusEl.textContent = "这个 MIDI 里没有音符";
+      return;
+    }
+    state.tracks = parsed.tracks.map((t) => ({ ...newTrack(t.name, t.instrument), notes: t.notes }));
+    state.activeTrack = 0;
+    tempoInput.value = parsed.tempo;
+    state.tempo = parsed.tempo;
+    refreshRoll();
+    saveProject();
+    renderTrackList();
+    stopPlayback();
+    statusEl.textContent = `已导入 ${parsed.tracks.length} 条轨，${parsed.tempo} BPM`;
+  } catch (e) {
+    statusEl.textContent = "导入失败：" + e.message;
+  }
+}
+
+midiFileInput.addEventListener("change", () => {
+  const file = midiFileInput.files && midiFileInput.files[0];
+  midiFileInput.value = "";
+  if (file) importMidiFile(file);
+});
+
+let dragDepth = 0;
+const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+
+window.addEventListener("dragenter", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  dragDepth += 1;
+  document.body.classList.add("dragging");
+});
+
+window.addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+});
+
+window.addEventListener("dragleave", (e) => {
+  if (!hasFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.body.classList.remove("dragging");
+});
+
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove("dragging");
+  const files = Array.from(e.dataTransfer.files || []);
+  const midi = files.find((f) => /\.(mid|midi)$/i.test(f.name));
+  if (midi) importMidiFile(midi);
+  else statusEl.textContent = "只接 .mid / .midi 文件";
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (e.altKey && /^[1-9]$/.test(e.key)) {
+    const i = Number(e.key) - 1;
+    if (i < state.tracks.length) {
+      e.preventDefault();
+      selectTrack(i);
+    }
+  } else if (e.key === "[" || e.key === "]") {
+    e.preventDefault();
+    const step = e.key === "]" ? 1 : -1;
+    const next = (state.activeTrack + step + state.tracks.length) % state.tracks.length;
+    selectTrack(next);
+  } else if (e.key === "Delete" || e.key === "Backspace") {
+    if (roll.deleteSelected()) e.preventDefault();
+  } else if (e.key === " ") {
+    e.preventDefault();
+    playBtn.click();
+  }
+});
+
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function stamp() {
+  const d = new Date();
+  const pad = (v) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+}
+
+renderTrackList();
+updateTimeline(0);
+ensureInstruments().then(() => { statusEl.textContent = "就绪"; }).catch((e) => { statusEl.textContent = "采样加载失败：" + e.message; });
+
+// 给外部（我、以后的 AI 桥）用的页面接口。直接操作轨道数据，改完立刻重绘。
+window.symphony = {
+  getState() {
+    return JSON.parse(JSON.stringify({
+      tempo: state.tempo,
+      activeTrack: state.activeTrack,
+      tracks: state.tracks,
+      showAll: state.showAll,
+      playFrom: state.playFrom,
+    }));
+  },
+  setTempo(bpm) {
+    tempoInput.value = Math.max(30, Math.min(240, Number(bpm) || 100));
+    tempoInput.dispatchEvent(new Event("change"));
+  },
+  addTrack(name, instrument = "piano") {
+    state.tracks.push(newTrack(name || "轨道 " + (state.tracks.length + 1), hasInstrument(instrument) ? instrument : "piano"));
+    selectTrack(state.tracks.length - 1);
+    return state.activeTrack;
+  },
+  removeTrack(i) {
+    if (state.tracks.length <= 1 || !state.tracks[i]) return;
+    state.tracks.splice(i, 1);
+    if (state.activeTrack >= state.tracks.length) state.activeTrack = state.tracks.length - 1;
+    refreshRoll();
+    renderTrackList();
+    saveProject();
+  },
+  selectTrack(i) {
+    if (state.tracks[i]) selectTrack(i);
+  },
+  renameTrack(i, name) {
+    if (!state.tracks[i]) return;
+    state.tracks[i].name = String(name || "轨道");
+    renderTrackList();
+    saveProject();
+  },
+  setInstrument(i, id) {
+    if (!state.tracks[i]) return;
+    state.tracks[i].instrument = hasInstrument(id) ? id : "piano";
+    renderTrackList();
+    saveProject();
+  },
+  setNotes(i, notes) {
+    if (!state.tracks[i] || !Array.isArray(notes)) return;
+    state.tracks[i].notes = notes.map((n) => ({
+      pitch: Math.max(0, Math.min(127, Math.round(n.pitch))),
+      start: Math.max(0, Number(n.start) || 0),
+      dur: Math.max(0.0625, Number(n.dur) || 0.25),
+      vel: n.vel == null ? 0.8 : Math.max(0.01, Math.min(1, Number(n.vel))),
+    }));
+    if (i === state.activeTrack) refreshRoll();
+    saveProject();
+  },
+  addNote(i, note) {
+    if (!state.tracks[i]) return;
+    this.setNotes(i, [...state.tracks[i].notes, note]);
+  },
+  clearTrack(i) {
+    if (state.tracks[i]) this.setNotes(i, []);
+  },
+  setShowAll(on) {
+    state.showAll = !!on;
+    refreshRoll();
+    saveProject();
+  },
+  save() {
+    saveProject();
+  },
+  // 整份替换，替换前把当前项目存到 symphony-backup
+  replaceProject(data) {
+    try {
+      localStorage.setItem("symphony-backup", localStorage.getItem(STORAGE_KEY) || "");
+    } catch (e) { /* 存不下就算了 */ }
+    if (!data || !Array.isArray(data.tracks) || !data.tracks.length) return;
+    state.tracks = data.tracks.map((t, i) => ({
+      name: t.name || "轨道 " + (i + 1),
+      instrument: hasInstrument(t.instrument) ? t.instrument : "piano",
+      notes: Array.isArray(t.notes) ? t.notes : [],
+      mute: !!t.mute,
+      solo: !!t.solo,
+    }));
+    state.activeTrack = 0;
+    if (data.tempo) tempoInput.value = Math.max(30, Math.min(240, Number(data.tempo) || 100));
+    refreshRoll();
+    renderTrackList();
+    saveProject();
+    statusEl.textContent = "已载入新项目";
+  },
+};
+
+// 本地指令通道：服务端队列 -> 页面执行。刷新后生效。
+async function pollCommands() {
+  try {
+    const res = await fetch("/api/commands", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      for (const cmd of data.commands || []) {
+        const fn = window.symphony && window.symphony[cmd.method];
+        if (typeof fn === "function") {
+          try { fn.apply(window.symphony, cmd.args || []); } catch (e) { console.error(e); }
+        }
+      }
+    }
+  } catch (e) { /* 服务没开也不影响 */ }
+  setTimeout(pollCommands, 400);
+}
+if (location.protocol === "http:" || location.protocol === "https:") pollCommands();

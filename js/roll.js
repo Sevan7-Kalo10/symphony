@@ -1,0 +1,295 @@
+const LOW_PITCH = 36;   // C2
+const HIGH_PITCH = 96;  // C7
+const PPB = 56;         // 每拍像素
+
+const BLACK = new Set([1, 3, 6, 8, 10]);
+
+function isBlack(midi) {
+  return BLACK.has(((midi % 12) + 12) % 12);
+}
+
+function noteName(midi) {
+  const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  return names[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+}
+
+export class PianoRoll {
+  constructor(canvas, { onChange, onPreview, rowHeight = 13 }) {
+    this.canvas = canvas;
+    this.ctx2d = canvas.getContext("2d");
+    this.notes = [];
+    this.color = "#5b9e7c";
+    this.ghosts = [];
+    this.snap = 0.25;
+    this.selected = null;
+    this.drag = null;
+    this.onChange = onChange || (() => {});
+    this.onPreview = onPreview || (() => {});
+    this.totalBeats = 64;
+    this.rowH = rowHeight;
+    this.keyW = rowHeight * 5;
+
+    canvas.addEventListener("pointerdown", (e) => this.pointerDown(e));
+    canvas.addEventListener("pointermove", (e) => this.pointerMove(e));
+    canvas.addEventListener("pointerup", () => this.pointerUp());
+    canvas.addEventListener("pointercancel", () => this.pointerUp());
+    canvas.addEventListener("contextmenu", (e) => this.contextMenu(e));
+
+    this.resizeCanvas();
+  }
+
+  resizeCanvas() {
+    this.width = this.keyW + this.totalBeats * PPB;
+    this.height = (HIGH_PITCH - LOW_PITCH + 1) * this.rowH;
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.round(this.width * dpr);
+    this.canvas.height = Math.round(this.height * dpr);
+    this.canvas.style.width = this.width + "px";
+    this.canvas.style.height = this.height + "px";
+    this.ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+  }
+
+  setTotalBeats(beats) {
+    const next = Math.max(64, Math.ceil(beats));
+    if (next === this.totalBeats) return;
+    this.totalBeats = next;
+    this.resizeCanvas();
+  }
+
+  setRowHeight(rowHeight) {
+    this.totalBeats = 64;
+    this.rowH = rowHeight;
+    this.keyW = rowHeight * 5;
+    this.resizeCanvas();
+  }
+
+  setNotes(notes) {
+    this.notes = notes;
+    this.draw();
+  }
+
+  setColor(color) {
+    this.color = color;
+    this.draw();
+  }
+
+  // 合轨：把其他轨道的音符用淡色垫在底下
+  setGhosts(groups) {
+    this.ghosts = groups;
+    this.draw();
+  }
+
+  setSnap(snap) {
+    this.snap = snap;
+  }
+
+  beatOf(x) {
+    return Math.max(0, Math.min(this.totalBeats, (x - this.keyW) / PPB));
+  }
+
+  pitchOf(y) {
+    return Math.max(LOW_PITCH, Math.min(HIGH_PITCH, HIGH_PITCH - Math.floor(y / this.rowH)));
+  }
+
+  snapBeat(beat) {
+    return Math.round(beat / this.snap) * this.snap;
+  }
+
+  snapFloor(beat) {
+    return Math.floor(beat / this.snap) * this.snap;
+  }
+
+  noteAt(x, y) {
+    const pitch = this.pitchOf(y);
+    const beat = this.beatOf(x);
+    for (let i = this.notes.length - 1; i >= 0; i -= 1) {
+      const n = this.notes[i];
+      if (n.pitch === pitch && beat >= n.start && beat <= n.start + n.dur) return n;
+    }
+    return null;
+  }
+
+  pointerDown(e) {
+    if (e.button === 2) return;
+    const x = e.offsetX;
+    const y = e.offsetY;
+    if (x < this.keyW) {
+      this.onPreview(this.pitchOf(y));
+      return;
+    }
+    const hit = this.noteAt(x, y);
+    if (hit && !e.altKey) {
+      const endX = this.keyW + (hit.start + hit.dur) * PPB;
+      this.selected = hit;
+      this.drag = {
+        mode: x > endX - 7 ? "resize" : "move",
+        note: hit,
+        startX: x,
+        startY: y,
+        origStart: hit.start,
+        origPitch: hit.pitch,
+        origDur: hit.dur,
+        active: false,
+      };
+      this.draw();
+      return;
+    }
+
+    const beat = this.snapFloor(this.beatOf(x));
+    const pitch = this.pitchOf(y);
+    if (beat + this.snap > this.totalBeats) return;
+    const dur = Math.max(1, this.snap);
+    const note = { pitch, start: beat, dur, vel: 0.8 };
+    this.notes.push(note);
+    this.selected = note;
+    this.drag = null;
+    this.onChange();
+    this.draw();
+  }
+
+  pointerMove(e) {
+    if (!this.drag) return;
+    const { mode, note } = this.drag;
+    const x = e.offsetX;
+    const y = e.offsetY;
+
+    if (mode === "resize") {
+      // resize 不走阈值，抓边就是要调
+    } else if (!this.drag.active) {
+      if (Math.hypot(x - this.drag.startX, y - this.drag.startY) < 4) return;
+      this.drag.active = true;
+    }
+
+    if (mode === "move") {
+      const deltaBeat = (x - this.drag.startX) / PPB;
+      let start = this.snapBeat(this.drag.origStart + deltaBeat);
+      start = Math.max(0, Math.min(this.totalBeats - note.dur, start));
+      const pitch = this.pitchOf(y);
+      if (start !== note.start || pitch !== note.pitch) {
+        note.start = start;
+        note.pitch = pitch;
+        this.onChange();
+        this.draw();
+      }
+    } else if (mode === "resize") {
+      // 时长细分固定 1/16，不受吸附档限制，最短能缩到一格
+      const step = 0.25;
+      const end = Math.round(this.beatOf(x) / step) * step;
+      const dur = Math.max(step, end - note.start);
+      if (dur !== note.dur) {
+        note.dur = dur;
+        this.onChange();
+        this.draw();
+      }
+    }
+  }
+
+  pointerUp() {
+    if (this.drag) {
+      this.drag = null;
+      this.onChange();
+    }
+  }
+
+  contextMenu(e) {
+    e.preventDefault();
+    const hit = this.noteAt(e.offsetX, e.offsetY);
+    if (!hit) return;
+    const idx = this.notes.indexOf(hit);
+    if (idx >= 0) this.notes.splice(idx, 1);
+    if (this.selected === hit) this.selected = null;
+    this.onChange();
+    this.draw();
+  }
+
+  deleteSelected() {
+    if (!this.selected) return false;
+    const idx = this.notes.indexOf(this.selected);
+    if (idx >= 0) this.notes.splice(idx, 1);
+    this.selected = null;
+    this.onChange();
+    this.draw();
+    return true;
+  }
+
+  draw() {
+    const g = this.ctx2d;
+    const { rowH, keyW } = this;
+    g.clearRect(0, 0, this.width, this.height);
+    g.fillStyle = "#1b1c21";
+    g.fillRect(0, 0, this.width, this.height);
+
+    // 行底色
+    for (let p = LOW_PITCH; p <= HIGH_PITCH; p += 1) {
+      const y = (HIGH_PITCH - p) * rowH;
+      if (isBlack(p)) {
+        g.fillStyle = "#202229";
+        g.fillRect(keyW, y, this.width - keyW, rowH);
+      }
+      g.strokeStyle = "#252830";
+      g.beginPath();
+      g.moveTo(keyW, y + rowH);
+      g.lineTo(this.width, y + rowH);
+      g.stroke();
+    }
+
+    // 竖向网格
+    const sixteenth = PPB / 4;
+    for (let b = 0; b <= this.totalBeats * 4; b += 1) {
+      const x = keyW + b * sixteenth;
+      if (b % 16 === 0) {
+        g.strokeStyle = "#3b3f4a";
+        g.lineWidth = 2;
+      } else if (b % 4 === 0) {
+        g.strokeStyle = "#31343d";
+        g.lineWidth = 1;
+      } else {
+        g.strokeStyle = "#24262d";
+        g.lineWidth = 1;
+      }
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, this.height);
+      g.stroke();
+    }
+
+    // 琴键
+    g.fillStyle = "#2b2e36";
+    g.fillRect(0, 0, keyW, this.height);
+    for (let p = LOW_PITCH; p <= HIGH_PITCH; p += 1) {
+      const y = (HIGH_PITCH - p) * rowH;
+      g.fillStyle = isBlack(p) ? "#181a1f" : "#e7e7e7";
+      g.fillRect(0, y, keyW - 1, rowH - 1);
+      if (!isBlack(p) && p % 12 === 0) {
+        g.fillStyle = "#555";
+        g.font = Math.round(rowH * 0.62) + "px sans-serif";
+        g.fillText(noteName(p), 4, y + rowH - 2);
+      }
+    }
+
+    // 其他轨道的音符（淡色）
+    g.globalAlpha = 0.35;
+    for (const group of this.ghosts) {
+      g.fillStyle = group.color;
+      for (const n of group.notes) {
+        const x = keyW + n.start * PPB;
+        const y = (HIGH_PITCH - n.pitch) * rowH;
+        const w = Math.max(6, n.dur * PPB - 1);
+        g.fillRect(x, y + 1, w, rowH - 2);
+      }
+    }
+    g.globalAlpha = 1;
+
+    // 当前轨道的音符
+    for (const n of this.notes) {
+      const x = keyW + n.start * PPB;
+      const y = (HIGH_PITCH - n.pitch) * rowH;
+      const w = Math.max(6, n.dur * PPB - 1);
+      g.fillStyle = n === this.selected ? "#f3d9a4" : this.color;
+      g.fillRect(x, y + 1, w, rowH - 2);
+      g.strokeStyle = n === this.selected ? "#fff2d0" : "rgba(0,0,0,0.35)";
+      g.strokeRect(x + 0.5, y + 1.5, w - 1, rowH - 3);
+    }
+  }
+}
