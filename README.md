@@ -32,6 +32,14 @@ curl -X POST http://127.0.0.1:8123/api/commands -d '[{"cmd":"..."}]'
 
 这样别处的脚本或 AI 就能操作这台琴。
 
+## 采样来源
+
+- 钢琴：Salamander Grand Piano（CC-BY 3.0，Alexander Holm）
+- 小提琴、大提琴、长笛、单簧管、低音提琴、马林巴：VSCO 2 Community Edition（CC0）
+- 原声吉他：tonejs-instruments
+
+代码 MIT，采样各自的许可证见上。
+
 ## 结构
 
 ```
