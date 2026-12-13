@@ -3,7 +3,39 @@
 
 import { t as tr } from "./i18n.js?v=24";
 
-const PITCH_NAMES = ["C", "^C", "D", "^D", "E", "F", "^F", "G", "^G", "A", "^A", "B"];
+// 升/降两套拼法，按调号选一套；降号调里 B♭ 就该写成 B♭，不是 A♯
+const SHARP_TABLE = [["C",0],["C",1],["D",0],["D",1],["E",0],["F",0],["F",1],["G",0],["G",1],["A",0],["A",1],["B",0]];
+const FLAT_TABLE  = [["C",0],["D",-1],["D",0],["E",-1],["E",0],["F",0],["G",-1],["G",0],["A",-1],["A",0],["B",-1],["B",0]];
+
+const ABC_KEY = { "-7": "Cb", "-6": "Gb", "-5": "Db", "-4": "Ab", "-3": "Eb", "-2": "Bb", "-1": "F",
+  "0": "C", "1": "G", "2": "D", "3": "A", "4": "E", "5": "B", "6": "F#", "7": "C#" };
+
+let keyFifths = 0;
+
+// 调号自带的升降，ABC 里不用再写一遍
+const SHARP_ORDER = ["F", "C", "G", "D", "A", "E", "B"];
+const FLAT_ORDER = ["B", "E", "A", "D", "G", "C", "F"];
+
+function keyAlter(step) {
+  const n = Math.abs(keyFifths);
+  const order = keyFifths >= 0 ? SHARP_ORDER : FLAT_ORDER;
+  const i = order.indexOf(step);
+  return i >= 0 && i < n ? (keyFifths > 0 ? 1 : -1) : 0;
+}
+
+function readKey() {
+  const st = window.symphony && window.symphony.getState();
+  const f = Number(st && st.keySig && st.keySig.fifths);
+  keyFifths = Number.isFinite(f) ? Math.max(-7, Math.min(7, f)) : 0;
+  return keyFifths;
+}
+
+function spell(midi) {
+  const pc = ((midi % 12) + 12) % 12;
+  const oct = Math.floor(midi / 12) - 1;
+  const [step, alter] = (keyFifths < 0 ? FLAT_TABLE : SHARP_TABLE)[pc];
+  return { step, alter, oct };
+}
 const BASS_INSTRUMENTS = new Set(["cello", "contrabass", "ebass", "bassoon", "tuba", "trombone", "horn"]);
 
 // 一小节几拍。L:1/16 下，一小节 = beatsPerBar * 4 个单位。
@@ -16,9 +48,10 @@ function readTimeSig() {
 }
 
 function abcPitch(midi) {
-  const pc = ((midi % 12) + 12) % 12;
-  const oct = Math.floor(midi / 12) - 1;
-  let name = PITCH_NAMES[pc];
+  const { step, alter, oct } = spell(midi);
+  const ka = keyAlter(step);
+  const acc = alter === ka ? "" : alter === 0 ? "=" : alter > 0 ? "^".repeat(alter) : "_".repeat(-alter);
+  let name = acc + step;
   if (oct === 5) name = name.toLowerCase();
   else if (oct < 4) name += ",".repeat(4 - oct);
   else if (oct > 5) name = name.toLowerCase() + "'".repeat(oct - 5);
@@ -150,6 +183,7 @@ function g2m(groups) {
 export function buildABC(tempo, barsPerLine = 4) {
   const state = window.symphony.getState();
   const ts = readTimeSig();
+  readKey();
   const voices = [];
   state.tracks.forEach((t) => {
     if (t.mute) return;
@@ -162,11 +196,11 @@ export function buildABC(tempo, barsPerLine = 4) {
     "X:1",
     `T:${tr("乐谱", "Score")}`,
     `M:${ts.num}/${ts.den}`,
+    `K:${ABC_KEY[String(keyFifths)] || "C"}`,
     "L:1/16",
     "Q:1/4=" + (Number(tempo) || 100),
     "%%staffsep 45",
     "%%sysstaffsep 70",
-    "K:none",
   ];
   const body = [];
   voices.forEach((v, i) => {
@@ -184,9 +218,6 @@ const GM_PROGRAM = {
   violin: 40, cello: 42, contrabass: 43, harp: 46, trumpet: 56, trombone: 57, tuba: 58,
   horn: 60, sax: 65, bassoon: 70, clarinet: 71, flute: 73, marimba: 12, xylophone: 13,
 };
-
-const STEP = ["C", "", "D", "", "E", "F", "", "G", "", "A", "", "B"];
-const ALTER = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0];
 
 function xmlEscape(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -254,16 +285,16 @@ function partMeasureItems(track) {
 }
 
 function pitchXml(midi) {
-  const pc = ((midi % 12) + 12) % 12;
-  const oct = Math.floor(midi / 12) - 1;
-  return `<pitch><step>${STEP[pc]}</step>` +
-    (ALTER[pc] ? `<alter>${ALTER[pc]}</alter>` : "") +
+  const { step, alter, oct } = spell(midi);
+  return `<pitch><step>${step}</step>` +
+    (alter ? `<alter>${alter}</alter>` : "") +
     `<octave>${oct}</octave></pitch>`;
 }
 
 export function buildMusicXML(tempo, title = tr("乐谱", "Score")) {
   const state = window.symphony.getState();
   const ts = readTimeSig();
+  readKey();
   const parts = [];
   state.tracks.forEach((t) => {
     if (t.mute) return;
@@ -298,7 +329,7 @@ export function buildMusicXML(tempo, title = tr("乐谱", "Score")) {
     for (let bar = 0; bar < barCount; bar++) {
       out.push(`<measure number="${bar + 1}">`);
       if (bar === 0) {
-        out.push(`<attributes><divisions>4</divisions><key><fifths>0</fifths></key>` +
+        out.push(`<attributes><divisions>4</divisions><key><fifths>${keyFifths}</fifths></key>` +
           `<time><beats>${ts.num}</beats><beat-type>${ts.den}</beat-type></time>${p.clef}</attributes>`);
         const unit = Number(ts.den) === 8 ? "eighth" : "quarter";
         out.push(`<direction placement="above"><direction-type><metronome><beat-unit>${unit}</beat-unit><per-minute>${Number(tempo) || 100}</per-minute></metronome></direction-type></direction>`);

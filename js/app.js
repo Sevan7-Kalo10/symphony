@@ -13,6 +13,7 @@ const playBtn = document.getElementById("play");
 const stopBtn = document.getElementById("stop");
 const tempoInput = document.getElementById("tempo");
 const timeSigSelect = document.getElementById("timeSig");
+const keySigSelect = document.getElementById("keySig");
 const snapSelect = document.getElementById("snap");
 const rowHInput = document.getElementById("rowH");
 const playhead = document.getElementById("playhead");
@@ -72,6 +73,21 @@ function beatsPerBar(ts = state.timeSig) {
 }
 
 // 换拍号：下拉里没有的组合（比如导入的 5/4）临时补一条
+// 调号：fifths 正数是升号调，负数是降号调，0 为 C
+function normalizeKeySig(k) {
+  const f = Math.round(Number(k && k.fifths));
+  return { fifths: Number.isFinite(f) ? Math.max(-7, Math.min(7, f)) : 0 };
+}
+
+function applyKeySig(k) {
+  state.keySig = normalizeKeySig(k);
+  const v = String(state.keySig.fifths);
+  if (!Array.from(keySigSelect.options).some((o) => o.value === v)) {
+    keySigSelect.add(new Option(v, v));
+  }
+  keySigSelect.value = v;
+}
+
 function applyTimeSig(ts) {
   state.timeSig = normalizeTimeSig(ts);
   const v = `${state.timeSig.num}/${state.timeSig.den}`;
@@ -104,6 +120,7 @@ function loadProject() {
       snap: Number(data.snap) || 0.25,
       rowHeight: Number(data.rowHeight) || 13,
       timeSig: normalizeTimeSig(data.timeSig),
+      keySig: normalizeKeySig(data.keySig),
       tracks,
         activeTrack: Math.min(Number(data.activeTrack) || 0, tracks.length - 1),
       showAll: !!data.showAll,
@@ -118,6 +135,7 @@ const state = loadProject() || {
   snap: 0.25,
   rowHeight: 13,
   timeSig: { num: 4, den: 4 },
+  keySig: { fifths: 0 },
   tracks: [newTrack(tr("钢琴", "Piano"))],
   activeTrack: 0,
   showAll: false,
@@ -138,6 +156,7 @@ const roll = new PianoRoll(document.getElementById("roll"), {
 });
 roll.setSnap(state.snap);
 applyTimeSig(state.timeSig);
+applyKeySig(state.keySig);
 
 // 换语言：静态文字、轨道条、乐器菜单、提示都要重刷一遍
 function updateBtnTitles() {
@@ -266,6 +285,7 @@ function saveProject(skipHistory) {
     snap: state.snap,
     rowHeight: state.rowHeight,
     timeSig: state.timeSig,
+    keySig: state.keySig,
     tracks: state.tracks,
     activeTrack: state.activeTrack,
     showAll: state.showAll,
@@ -537,6 +557,11 @@ tempoInput.addEventListener("change", () => {
   }
 });
 
+keySigSelect.addEventListener("change", () => {
+  applyKeySig({ fifths: Number(keySigSelect.value) });
+  saveProject();
+});
+
 langSelect.addEventListener("change", () => {
   applyLang(langSelect.value);
 });
@@ -650,7 +675,7 @@ document.getElementById("exportMidi").addEventListener("click", () => {
     statusEl.textContent = tr("还没有音符", "No notes yet");
     return;
   }
-  const data = notesToMidi(state.tracks, Number(tempoInput.value) || 100, state.timeSig);
+  const data = notesToMidi(state.tracks, Number(tempoInput.value) || 100, state.timeSig, state.keySig);
   download(new Blob([data], { type: "audio/midi" }), "symphony-" + stamp() + ".mid");
   statusEl.textContent = tr("MIDI 已导出", "MIDI exported");
 });
@@ -719,6 +744,7 @@ async function importMidiFile(file) {
     tempoInput.value = parsed.tempo;
     state.tempo = parsed.tempo;
     if (parsed.timeSig) applyTimeSig(parsed.timeSig);
+    if (parsed.keyFifths != null) applyKeySig({ fifths: parsed.keyFifths });
     refreshRoll();
     saveProject();
     renderTrackList();
@@ -828,11 +854,16 @@ window.symphony = {
     return JSON.parse(JSON.stringify({
       tempo: state.tempo,
       timeSig: state.timeSig,
+      keySig: state.keySig,
       activeTrack: state.activeTrack,
       tracks: state.tracks,
       showAll: state.showAll,
       playFrom: state.playFrom,
     }));
+  },
+  setKeySig(fifths) {
+    applyKeySig({ fifths });
+    saveProject();
   },
   setTimeSig(num, den) {
     applyTimeSig({ num, den });
