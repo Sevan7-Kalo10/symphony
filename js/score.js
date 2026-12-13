@@ -1,6 +1,8 @@
 // 乐谱视图：把当前项目的音轨转成 ABC 记谱，用 abcjs 画成谱，可下载 SVG / 打印成 PDF。
 // ponytail: 只处理 1/16 网格上的音符；同一轨里同起同长的音合成和弦，其余按先后排开。
 
+import { t as tr } from "./i18n.js?v=24";
+
 const PITCH_NAMES = ["C", "^C", "D", "^D", "E", "F", "^F", "G", "^G", "A", "^A", "B"];
 const BASS_INSTRUMENTS = new Set(["cello", "contrabass", "ebass", "bassoon", "tuba", "trombone", "horn"]);
 
@@ -152,13 +154,13 @@ export function buildABC(tempo, barsPerLine = 4) {
   state.tracks.forEach((t) => {
     if (t.mute) return;
     const v = renderVoice(t, barsPerLine);
-    if (v) voices.push({ name: t.name || "轨道", ...v });
+    if (v) voices.push({ name: t.name || tr("轨道", "Track"), ...v });
   });
   if (!voices.length) return null;
 
   const head = [
     "X:1",
-    "T:乐谱",
+    `T:${tr("乐谱", "Score")}`,
     `M:${ts.num}/${ts.den}`,
     "L:1/16",
     "Q:1/4=" + (Number(tempo) || 100),
@@ -259,7 +261,7 @@ function pitchXml(midi) {
     `<octave>${oct}</octave></pitch>`;
 }
 
-export function buildMusicXML(tempo, title = "乐谱") {
+export function buildMusicXML(tempo, title = tr("乐谱", "Score")) {
   const state = window.symphony.getState();
   const ts = readTimeSig();
   const parts = [];
@@ -339,7 +341,7 @@ export function openScore(tempo) {
   modal.classList.add("open");
   body.innerHTML = "";
   if (!abc) {
-    body.textContent = "还没有音符";
+    body.textContent = tr("还没有音符", "No notes yet");
     return;
   }
   body.dataset.abc = abc;
@@ -353,7 +355,7 @@ export function openScore(tempo) {
   });
   const warnings = rendered && rendered[0] && rendered[0].warnings;
   if (warnings && warnings.length) console.warn("abc warnings:", JSON.stringify(warnings.slice(0, 5)));
-  if (status) status.textContent = "乐谱已生成";
+  if (status) status.textContent = tr("乐谱已生成", "Score ready");
 }
 
 export function downloadScoreSVG() {
@@ -363,7 +365,7 @@ export function downloadScoreSVG() {
   const blob = new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${xml}`], { type: "image/svg+xml" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "乐谱.svg";
+  a.download = tr("乐谱", "Score") + ".svg";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
