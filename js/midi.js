@@ -70,6 +70,7 @@ export function parseMidi(arrayBuffer) {
   const tpq = division & 0x8000 ? TPQ_DEFAULT : division;
 
   let tempo = 120;
+  let timeSig = { num: 4, den: 4 };
   const tracks = [];
 
   for (let t = 0; t < ntrks; t += 1) {
@@ -126,6 +127,10 @@ export function parseMidi(arrayBuffer) {
         if (metaType === 0x51 && mlen === 3) {
           const us = (view.getUint8(pos.p) << 16) | (view.getUint8(pos.p + 1) << 8) | view.getUint8(pos.p + 2);
           if (us > 0) tempo = Math.round(60000000 / us);
+        } else if (metaType === 0x58 && mlen >= 2) {
+          const num = view.getUint8(pos.p);
+          const den = 1 << view.getUint8(pos.p + 1);
+          if (num > 0 && den > 0) timeSig = { num, den };
         } else if (metaType === 0x03) {
           const bytes = new Uint8Array(arrayBuffer, pos.p, mlen);
           name = new TextDecoder().decode(bytes);
@@ -147,17 +152,19 @@ export function parseMidi(arrayBuffer) {
     }
   }
 
-  return { tempo, tracks, format };
+  return { tempo, tracks, format, timeSig };
 }
 
 // 编码：每个轨道一个 MTrk，第一条是速度轨。
-export function notesToMidi(tracks, tempo) {
+export function notesToMidi(tracks, tempo, timeSig = { num: 4, den: 4 }) {
   const header = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, tracks.length + 1, 0x01, 0xe0];
 
   const tempoTrack = [];
   const usPerQuarter = Math.round(60000000 / tempo);
   tempoTrack.push(...vlq(0), 0xff, 0x51, 0x03, (usPerQuarter >> 16) & 0xff, (usPerQuarter >> 8) & 0xff, usPerQuarter & 0xff);
-  tempoTrack.push(...vlq(0), 0xff, 0x58, 0x04, 4, 2, 24, 8);
+  const tsNum = Math.max(1, Math.min(255, Math.round(Number(timeSig.num) || 4)));
+  const tsDenPow = Math.max(0, Math.min(7, Math.round(Math.log2(Number(timeSig.den) || 4))));
+  tempoTrack.push(...vlq(0), 0xff, 0x58, 0x04, tsNum, tsDenPow, 24, 8);
   tempoTrack.push(...vlq(0), 0xff, 0x2f, 0x00);
 
   const chunks = [header, ...chunk("MTrk", tempoTrack)];

@@ -1,8 +1,8 @@
-import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=22";
-import { PianoRoll } from "./roll.js?v=22";
-import { notesToMidi, parseMidi } from "./midi.js?v=22";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=22";
-import { openScore, downloadScoreSVG, printScore, buildMusicXML } from "./score.js?v=22";
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=23";
+import { PianoRoll } from "./roll.js?v=23";
+import { notesToMidi, parseMidi } from "./midi.js?v=23";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=23";
+import { openScore, downloadScoreSVG, printScore, buildMusicXML } from "./score.js?v=23";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;
@@ -11,6 +11,7 @@ const statusEl = document.getElementById("status");
 const playBtn = document.getElementById("play");
 const stopBtn = document.getElementById("stop");
 const tempoInput = document.getElementById("tempo");
+const timeSigSelect = document.getElementById("timeSig");
 const snapSelect = document.getElementById("snap");
 const rowHInput = document.getElementById("rowH");
 const playhead = document.getElementById("playhead");
@@ -31,6 +32,28 @@ const player = new Player(bank);
 
 function newTrack(name = "轨道", instrument = "piano") {
   return { name, instrument, notes: [], mute: false, solo: false };
+}
+
+// 拍号：{num, den}，比如 12/8。一小节几拍（四分音符为 1 拍）= num * 4 / den。
+function normalizeTimeSig(ts) {
+  const num = Math.max(1, Math.min(32, Math.round(Number(ts && ts.num) || 4)));
+  const den = [2, 4, 8, 16].includes(Number(ts && ts.den)) ? Number(ts.den) : 4;
+  return { num, den };
+}
+
+function beatsPerBar(ts = state.timeSig) {
+  return ts.num * 4 / ts.den;
+}
+
+// 换拍号：下拉里没有的组合（比如导入的 5/4）临时补一条
+function applyTimeSig(ts) {
+  state.timeSig = normalizeTimeSig(ts);
+  const v = `${state.timeSig.num}/${state.timeSig.den}`;
+  if (!Array.from(timeSigSelect.options).some((o) => o.value === v)) {
+    timeSigSelect.add(new Option(v, v));
+  }
+  timeSigSelect.value = v;
+  roll.setBarBeats(beatsPerBar());
 }
 
 function loadProject() {
@@ -54,6 +77,7 @@ function loadProject() {
       tempo: Number(data.tempo) || 100,
       snap: Number(data.snap) || 0.25,
       rowHeight: Number(data.rowHeight) || 13,
+      timeSig: normalizeTimeSig(data.timeSig),
       tracks,
         activeTrack: Math.min(Number(data.activeTrack) || 0, tracks.length - 1),
       showAll: !!data.showAll,
@@ -67,6 +91,7 @@ const state = loadProject() || {
   tempo: 100,
   snap: 0.25,
   rowHeight: 13,
+  timeSig: { num: 4, den: 4 },
   tracks: [newTrack("钢琴")],
   activeTrack: 0,
   showAll: false,
@@ -86,6 +111,7 @@ const roll = new PianoRoll(document.getElementById("roll"), {
   rowHeight: state.rowHeight,
 });
 roll.setSnap(state.snap);
+applyTimeSig(state.timeSig);
 refreshRoll();
 
 function active() {
@@ -192,6 +218,7 @@ function saveProject(skipHistory) {
     tempo: state.tempo,
     snap: state.snap,
     rowHeight: state.rowHeight,
+    timeSig: state.timeSig,
     tracks: state.tracks,
     activeTrack: state.activeTrack,
     showAll: state.showAll,
@@ -333,6 +360,7 @@ function renderTrackList() {
       e.stopPropagation();
       openInstrumentMenu(picker, track.instrument, (id) => {
         track.instrument = id;
+        refitTrack(track);
         saveProject();
         if (player.playing) stopPlayback();
         renderTrackList();
@@ -462,6 +490,13 @@ tempoInput.addEventListener("change", () => {
   }
 });
 
+timeSigSelect.addEventListener("change", () => {
+  const [num, den] = timeSigSelect.value.split("/").map(Number);
+  applyTimeSig({ num, den });
+  saveProject();
+  refreshRoll();
+});
+
 snapSelect.addEventListener("change", () => {
   roll.setSnap(Number(snapSelect.value));
   saveProject();
@@ -482,7 +517,27 @@ showAllBtn.addEventListener("click", () => {
   refreshRoll();
 });
 
-// 换乐器之后，超出音域的音整体移八度回来；顺手数一下按不下的和弦。
+// 把音高按八度折进乐器音域
+function foldIntoRange(pitch, lo, hi) {
+  let p = pitch;
+  while (p < lo) p += 12;
+  while (p > hi) p -= 12;
+  return Math.max(0, Math.min(127, p));
+}
+
+// 换乐器后按原音高重算：新乐器装得下就还原，装不下再折回去。
+// 手动拖过的音没有 src，就以实际音高为准。
+function refitTrack(track) {
+  const def = getInstrument(track.instrument);
+  if (!def.range) return;
+  const [lo, hi] = def.range;
+  for (const n of track.notes) {
+    if (n.src == null) continue;
+    n.pitch = foldIntoRange(n.src, lo, hi);
+  }
+}
+
+// 整理音域：超出范围的音按八度挪回来，原音高记在 src 里；顺手数一下按不下的和弦。
 document.getElementById("fitRange").addEventListener("click", () => {
   let moved = 0;
   let dense = 0;
@@ -491,11 +546,10 @@ document.getElementById("fitRange").addEventListener("click", () => {
     if (!def.range) continue;
     const [lo, hi] = def.range;
     for (const n of t.notes) {
-      let p = n.pitch;
-      while (p < lo) p += 12;
-      while (p > hi) p -= 12;
+      const p = foldIntoRange(n.src ?? n.pitch, lo, hi);
       if (p !== n.pitch) {
-        n.pitch = Math.max(0, Math.min(127, p));
+        if (n.src == null) n.src = n.pitch;
+        n.pitch = p;
         moved += 1;
       }
     }
@@ -545,7 +599,7 @@ document.getElementById("exportMidi").addEventListener("click", () => {
     statusEl.textContent = "还没有音符";
     return;
   }
-  const data = notesToMidi(state.tracks, Number(tempoInput.value) || 100);
+  const data = notesToMidi(state.tracks, Number(tempoInput.value) || 100, state.timeSig);
   download(new Blob([data], { type: "audio/midi" }), "symphony-" + stamp() + ".mid");
   statusEl.textContent = "MIDI 已导出";
 });
@@ -613,11 +667,12 @@ async function importMidiFile(file) {
     state.activeTrack = 0;
     tempoInput.value = parsed.tempo;
     state.tempo = parsed.tempo;
+    if (parsed.timeSig) applyTimeSig(parsed.timeSig);
     refreshRoll();
     saveProject();
     renderTrackList();
     stopPlayback();
-    statusEl.textContent = `已导入 ${parsed.tracks.length} 条轨，${parsed.tempo} BPM`;
+    statusEl.textContent = `已导入 ${parsed.tracks.length} 条轨，${parsed.tempo} BPM，${state.timeSig.num}/${state.timeSig.den}`;
   } catch (e) {
     statusEl.textContent = "导入失败：" + e.message;
   }
@@ -721,11 +776,17 @@ window.symphony = {
   getState() {
     return JSON.parse(JSON.stringify({
       tempo: state.tempo,
+      timeSig: state.timeSig,
       activeTrack: state.activeTrack,
       tracks: state.tracks,
       showAll: state.showAll,
       playFrom: state.playFrom,
     }));
+  },
+  setTimeSig(num, den) {
+    applyTimeSig({ num, den });
+    saveProject();
+    refreshRoll();
   },
   setTempo(bpm) {
     tempoInput.value = Math.max(30, Math.min(240, Number(bpm) || 100));
@@ -756,9 +817,16 @@ window.symphony = {
   setInstrument(i, id) {
     if (!state.tracks[i]) return;
     state.tracks[i].instrument = hasInstrument(id) ? id : "piano";
+    refitTrack(state.tracks[i]);
     renderTrackList();
     refreshRoll();
     saveProject();
+  },
+  // 按乐器整体换音（AI 用）：第一条用这件乐器的轨生效
+  setNotesByInstrument(id, notes) {
+    const idx = state.tracks.findIndex((t) => t.instrument === id);
+    if (idx < 0) return;
+    this.setNotes(idx, notes);
   },
   setNotes(i, notes) {
     if (!state.tracks[i] || !Array.isArray(notes)) return;

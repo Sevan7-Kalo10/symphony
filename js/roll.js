@@ -28,6 +28,7 @@ export class PianoRoll {
     this.onChange = onChange || (() => {});
     this.onPreview = onPreview || (() => {});
     this.totalBeats = 64;
+    this.barBeats = 4;          // 一小节几拍（4/4 = 4，12/8 = 6）
     this.rowH = rowHeight;
     this.keyW = rowHeight * 5;
     this.low = DEFAULT_LOW;
@@ -69,6 +70,14 @@ export class PianoRoll {
     this.low = lo;
     this.high = hi;
     this.resizeCanvas();
+  }
+
+  // 拍号换了，小节线跟着走（1 拍 = 1 个四分音符，12/8 = 6 拍一小节）
+  setBarBeats(beats) {
+    const next = Math.max(1, Math.min(24, beats));
+    if (next === this.barBeats) return;
+    this.barBeats = next;
+    this.draw();
   }
 
   setRowHeight(rowHeight) {
@@ -190,6 +199,7 @@ export class PianoRoll {
       const pitch = this.pitchOf(y);
       if (start !== note.start || pitch !== note.pitch) {
         note.start = start;
+        if (pitch !== note.pitch) delete note.src; // 手动改过音高，原音高作废
         note.pitch = pitch;
         this.onChange();
         this.draw();
@@ -297,9 +307,10 @@ export class PianoRoll {
 
     // 竖向网格
     const sixteenth = PPB / 4;
+    const barUnits = this.barBeats * 4;
     for (let b = 0; b <= this.totalBeats * 4; b += 1) {
       const x = keyW + b * sixteenth;
-      if (b % 16 === 0) {
+      if (b % barUnits === 0) {
         g.strokeStyle = "#3b3f4a";
         g.lineWidth = 2;
       } else if (b % 4 === 0) {

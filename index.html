@@ -5,13 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>交响乐 · 手搓谱台</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 </head>
 <body>
 <header>
   <button id="play">播放</button>
   <button id="stop">停止</button>
   <label>速度 <input id="tempo" type="number" min="30" max="240" step="1" value="100"> BPM</label>
+  <label>拍号
+    <select id="timeSig">
+      <option value="4/4" selected>4/4</option>
+      <option value="3/4">3/4</option>
+      <option value="2/4">2/4</option>
+      <option value="6/8">6/8</option>
+      <option value="9/8">9/8</option>
+      <option value="12/8">12/8</option>
+    </select>
+  </label>
   <label>吸附
     <select id="snap">
       <option value="1">1/4</option>
@@ -55,6 +65,6 @@
   <div id="scoreBody"></div>
 </div>
 <script src="js/vendor/abcjs-basic-min.js"></script>
-<script type="module" src="js/app.js?v=22"></script>
+<script type="module" src="js/app.js?v=23"></script>
 </body>
 </html>

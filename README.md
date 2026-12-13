@@ -25,7 +25,8 @@ python server.py
   - 木管：长笛、单簧管、巴松、萨克斯
   - 铜管：圆号、小号、长号、大号
   - 打击：马林巴、木琴
-- 每件乐器有音域：卷帘只画这件乐器发得出的音；换乐器后点「整理音域」，超出范围的音按八度挪回来，同一拍超过六个音的和弦描红
+- 每件乐器有音域：卷帘只画这件乐器发得出的音；换乐器后点「整理音域」，超出范围的音按八度挪回来——原音高记着，换回宽音域的乐器会自动还原
+- 拍号：4/4、3/4、2/4、6/8、9/8、12/8，小节线、ABC、MusicXML、MIDI 都跟着走；导入的 MIDI 自带拍号就自动读
 - MIDI 导入 / 导出
 - 离线渲染导出 WAV
 - 乐谱：
@@ -35,15 +36,18 @@ python server.py
 - 合轨、Alt 叠音、Alt+数字与 `[` `]` 切轨
 - 撤销 / 重做（Ctrl+Z、Ctrl+Shift+Z 或 Ctrl+Y），多选复制粘贴（Ctrl+A / Ctrl+C / Ctrl+V，Shift+点加选）
 
-## 控制接口
+## 用 AI 写谱
 
-页面把控制器挂在 `window.symphony` 上。服务端 `/api/commands` 是个队列，页面每 400ms 拉一次并执行——可以在外部程序里直接往开着的页面推谱：
+页面把控制器挂在 `window.symphony` 上。服务端 `/api/commands` 是个队列，页面每 400ms 拉一次并执行——本地脚本或本地 AI 往这儿 POST，就是直接操作开着的那台琴：
 
 ```
-curl -X POST http://127.0.0.1:8123/api/commands -d '[{"cmd":"..."}]'
+curl -X POST http://127.0.0.1:8123/api/commands -H "Content-Type: application/json" \
+  -d '[{"method":"setNotes","args":[0,[{"pitch":60,"start":0,"dur":1,"vel":0.8}]]}]'
 ```
 
-这样别处的脚本或 AI 就能操作这台琴。
+能调的方法：`getState`、`setTempo`、`addTrack`、`removeTrack`、`selectTrack`、`renameTrack`、`setInstrument`、`setNotes`、`addNote`、`clearTrack`、`setShowAll`、`save`、`replaceProject`。
+
+音符是 `{pitch, start, dur, vel}`，start 和 dur 的单位是拍，pitch 用 MIDI 编号。要让某个 AI 接上来，把这条 curl 交给它能执行命令就行。
 
 ## 采样来源
 
@@ -77,5 +81,3 @@ test/           开发期的截图与冒烟脚本
 ## 还没做
 
 - 音频文件直接导入当乐器（`registerInstrument` 接口已留，含音高自动判定）
-- 时间签名——12/8 的小节线现在仍按 4/4 画
-- 公开域名 + 本机桥，让外部 AI 接进来

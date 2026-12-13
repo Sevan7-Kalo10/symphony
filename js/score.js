@@ -4,6 +4,15 @@
 const PITCH_NAMES = ["C", "^C", "D", "^D", "E", "F", "^F", "G", "^G", "A", "^A", "B"];
 const BASS_INSTRUMENTS = new Set(["cello", "contrabass", "ebass", "bassoon", "tuba", "trombone", "horn"]);
 
+// 一小节几拍。L:1/16 下，一小节 = beatsPerBar * 4 个单位。
+let beatsPerBar = 4;
+
+function readTimeSig() {
+  const ts = (window.symphony && window.symphony.getState().timeSig) || { num: 4, den: 4 };
+  beatsPerBar = (Number(ts.num) || 4) * 4 / (Number(ts.den) || 4);
+  return ts;
+}
+
 function abcPitch(midi) {
   const pc = ((midi % 12) + 12) % 12;
   const oct = Math.floor(midi / 12) - 1;
@@ -47,7 +56,7 @@ function splitByBar(start, dur) {
   let s = start;
   let remain = dur;
   while (remain > 1e-6) {
-    const barEnd = (Math.floor(s / 4) + 1) * 4;
+    const barEnd = (Math.floor(s / beatsPerBar) + 1) * beatsPerBar;
     const take = Math.min(remain, barEnd - s);
     out.push([s, take]);
     s += take;
@@ -109,8 +118,8 @@ function renderVoice(track, barsPerLine) {
   }
 
   // 补满最后一小节
-  const totalBars = Math.max(1, Math.ceil(cursor / 4 - 1e-6));
-  const end = totalBars * 4;
+  const totalBars = Math.max(1, Math.ceil(cursor / beatsPerBar - 1e-6));
+  const end = totalBars * beatsPerBar;
   if (cursor < end - 1e-6) {
     for (const [, d] of splitByBar(cursor, end - cursor)) {
       tokens.push({ str: emit("z", units(d)), u: units(d) });
@@ -122,7 +131,7 @@ function renderVoice(track, barsPerLine) {
   for (const t of tokens) {
     parts.push(t.str);
     acc += t.u;
-    if (acc % (barsPerLine * 16) === 0) parts.push("\n");
+    if (acc % (barsPerLine * beatsPerBar * 4) === 0) parts.push("\n");
   }
   if (parts[parts.length - 1] === "\n") parts.pop();
 
@@ -138,6 +147,7 @@ function g2m(groups) {
 
 export function buildABC(tempo, barsPerLine = 4) {
   const state = window.symphony.getState();
+  const ts = readTimeSig();
   const voices = [];
   state.tracks.forEach((t) => {
     if (t.mute) return;
@@ -149,7 +159,7 @@ export function buildABC(tempo, barsPerLine = 4) {
   const head = [
     "X:1",
     "T:乐谱",
-    "M:4/4",
+    `M:${ts.num}/${ts.den}`,
     "L:1/16",
     "Q:1/4=" + (Number(tempo) || 100),
     "%%staffsep 45",
@@ -196,14 +206,15 @@ function partMeasureItems(track) {
   const groups = groupNotes(track);
   if (!groups.length) return null;
 
+  const barUnits = beatsPerBar * 4;
   const measures = [];
   const push = (startBeat, lenBeats, pitches) => {
     let s = Math.round(startBeat * 4); // divisions
     let len = Math.max(1, Math.round(lenBeats * 4));
     const segs = [];
     while (len > 0) {
-      const bar = Math.floor(s / 16);
-      const segLen = Math.min(len, 16 - (s % 16));
+      const bar = Math.floor(s / barUnits);
+      const segLen = Math.min(len, barUnits - (s % barUnits));
       segs.push({ bar, start: s, len: segLen });
       s += segLen;
       len -= segLen;
@@ -220,7 +231,7 @@ function partMeasureItems(track) {
     pieces.forEach((p, i) => {
       const m = (measures[p.bar] = measures[p.bar] || []);
       m.push({
-        start: p.start % 16,
+        start: p.start % barUnits,
         len: p.len,
         pitches,
         tieStart: i < pieces.length - 1,
@@ -235,8 +246,8 @@ function partMeasureItems(track) {
     push(g.start, g.dur, g.pitches);
     cursor = g.start + g.dur;
   }
-  const bars = Math.max(1, Math.ceil(cursor / 4 - 1e-6));
-  if (cursor < bars * 4 - 1e-6) push(cursor, bars * 4 - cursor, null);
+  const bars = Math.max(1, Math.ceil(cursor / beatsPerBar - 1e-6));
+  if (cursor < bars * beatsPerBar - 1e-6) push(cursor, bars * beatsPerBar - cursor, null);
   return { measures, bars };
 }
 
@@ -250,6 +261,7 @@ function pitchXml(midi) {
 
 export function buildMusicXML(tempo, title = "乐谱") {
   const state = window.symphony.getState();
+  const ts = readTimeSig();
   const parts = [];
   state.tracks.forEach((t) => {
     if (t.mute) return;
@@ -285,8 +297,9 @@ export function buildMusicXML(tempo, title = "乐谱") {
       out.push(`<measure number="${bar + 1}">`);
       if (bar === 0) {
         out.push(`<attributes><divisions>4</divisions><key><fifths>0</fifths></key>` +
-          `<time><beats>4</beats><beat-type>4</beat-type></time>${p.clef}</attributes>`);
-        out.push(`<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${Number(tempo) || 100}</per-minute></metronome></direction-type></direction>`);
+          `<time><beats>${ts.num}</beats><beat-type>${ts.den}</beat-type></time>${p.clef}</attributes>`);
+        const unit = Number(ts.den) === 8 ? "eighth" : "quarter";
+        out.push(`<direction placement="above"><direction-type><metronome><beat-unit>${unit}</beat-unit><per-minute>${Number(tempo) || 100}</per-minute></metronome></direction-type></direction>`);
       }
       const items = (p.measures[bar] || []).sort((a, b) => a.start - b.start);
       items.forEach((it) => {
