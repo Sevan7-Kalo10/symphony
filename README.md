@@ -7,12 +7,11 @@
 双击 `启动.bat`（Windows），或者：
 
 ```
+cd 项目所在目录
 python server.py
 ```
 
-然后打开 http://127.0.0.1:8123/
-
-127.0.0.1 是"本机"的意思，不是某一台固定的服务器——谁在自己电脑上运行 server.py，这个地址指的就是谁自己的电脑，端口都默认 8123。想换端口改 `server.py` 顶上的 `PORT`。
+然后打开 http://127.0.0.1:8123/ 。想换端口改 `server.py` 顶上的 `PORT`。
 
 需要 Python 3.8+，只用标准库。浏览器用 Chrome/Edge。
 
@@ -29,7 +28,12 @@ python server.py
 - 每件乐器有音域：卷帘只画这件乐器发得出的音；换乐器后点「整理音域」，超出范围的音按八度挪回来，同一拍超过六个音的和弦描红
 - MIDI 导入 / 导出
 - 离线渲染导出 WAV
+- 乐谱：
+  - `乐谱` 按钮看快速预览（abcjs，MIT）
+  - `导出 MusicXML` 出标准乐谱文件，MuseScore/Sibelius/Finale 都能开，AI 也能直接解析
+  - `导出 PDF` 由服务端调用本机 MuseScore 排版导出；没装 MuseScore 会提示
 - 合轨、Alt 叠音、Alt+数字与 `[` `]` 切轨
+- 撤销 / 重做（Ctrl+Z、Ctrl+Shift+Z 或 Ctrl+Y），多选复制粘贴（Ctrl+A / Ctrl+C / Ctrl+V，Shift+点加选）
 
 ## 控制接口
 
@@ -58,11 +62,17 @@ js/instruments.js  乐器与采样表
 js/audio.js     采样播放、离线渲染
 js/roll.js      钢琴卷帘
 js/midi.js      MIDI 读写
+js/score.js     乐谱视图（音轨 -> ABC -> abcjs）
+js/vendor/      第三方库（abcjs-basic-min.js 6.7.3）
 js/app.js       主逻辑、window.symphony
 server.py       静态服务 + 指令队列
 samples/        采样（mp3）
 test/           开发期的截图与冒烟脚本
 ```
+
+## PDF 导出
+
+需要装 MuseScore 4（`winget install Musescore.Musescore`）。服务端找到 `MuseScore4.exe` 就用它把 MusicXML 排成 PDF；找不到会返回提示，不影响其他功能。
 
 ## 还没做
 

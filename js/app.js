@@ -1,7 +1,8 @@
-import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=17";
-import { PianoRoll } from "./roll.js?v=17";
-import { notesToMidi, parseMidi } from "./midi.js?v=17";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=17";
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=22";
+import { PianoRoll } from "./roll.js?v=22";
+import { notesToMidi, parseMidi } from "./midi.js?v=22";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=22";
+import { openScore, downloadScoreSVG, printScore, buildMusicXML } from "./score.js?v=22";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;
@@ -142,7 +143,48 @@ function refreshRoll() {
   showAllBtn.classList.toggle("on", state.showAll);
 }
 
-function saveProject() {
+// ---- 撤销 / 重做：按"音轨内容变了"记快照，选轨、改视图不入栈 ----
+const undoStack = [];
+const redoStack = [];
+let lastEditKey = "";
+
+function snapshotKey() {
+  return JSON.stringify({
+    tempo: Math.max(30, Math.min(240, Number(tempoInput.value) || 100)),
+    tracks: state.tracks,
+  });
+}
+
+function applySnapshot(json) {
+  const data = JSON.parse(json);
+  state.tracks = data.tracks;
+  state.activeTrack = Math.min(state.activeTrack, state.tracks.length - 1);
+  tempoInput.value = data.tempo;
+  state.tempo = data.tempo;
+  roll.selected = null;
+  refreshRoll();
+  renderTrackList();
+  lastEditKey = snapshotKey();
+  saveProject(true);
+}
+
+function undo() {
+  if (!undoStack.length) return false;
+  redoStack.push(snapshotKey());
+  applySnapshot(undoStack.pop());
+  statusEl.textContent = "已撤销";
+  return true;
+}
+
+function redo() {
+  if (!redoStack.length) return false;
+  undoStack.push(snapshotKey());
+  applySnapshot(redoStack.pop());
+  statusEl.textContent = "已重做";
+  return true;
+}
+
+function saveProject(skipHistory) {
   state.tempo = Math.max(30, Math.min(240, Number(tempoInput.value) || 100));
   state.snap = roll.snap;
   state.rowHeight = roll.rowH;
@@ -154,6 +196,15 @@ function saveProject() {
     activeTrack: state.activeTrack,
     showAll: state.showAll,
   }));
+  const key = snapshotKey();
+  if (!skipHistory && key !== lastEditKey) {
+    if (lastEditKey) {
+      undoStack.push(lastEditKey);
+      if (undoStack.length > 100) undoStack.shift();
+    }
+    redoStack.length = 0;
+  }
+  lastEditKey = key;
 }
 
 function usedInstruments(tracks = state.tracks) {
@@ -499,6 +550,56 @@ document.getElementById("exportMidi").addEventListener("click", () => {
   statusEl.textContent = "MIDI 已导出";
 });
 
+document.getElementById("exportXML").addEventListener("click", () => {
+  if (!state.tracks.some((t) => t.notes.length)) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  const xml = buildMusicXML(Number(tempoInput.value) || 100);
+  if (!xml) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  download(new Blob([xml], { type: "application/vnd.recordare.musicxml+xml" }), "symphony-" + stamp() + ".musicxml");
+  statusEl.textContent = "MusicXML 已导出";
+});
+
+document.getElementById("exportPDF").addEventListener("click", async () => {
+  if (!state.tracks.some((t) => t.notes.length)) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  const xml = buildMusicXML(Number(tempoInput.value) || 100);
+  if (!xml) return;
+  statusEl.textContent = "排版中…";
+  try {
+    const res = await fetch("/api/score-pdf", { method: "POST", body: xml });
+    if (!res.ok) {
+      const info = await res.json().catch(() => ({}));
+      statusEl.textContent = info.error || "导出失败";
+      return;
+    }
+    download(await res.blob(), "symphony-" + stamp() + ".pdf");
+    statusEl.textContent = "PDF 已导出（MuseScore 排版）";
+  } catch (e) {
+    statusEl.textContent = "导出失败：" + e.message;
+  }
+});
+
+document.getElementById("exportScore").addEventListener("click", () => {
+  if (!state.tracks.some((t) => t.notes.length)) {
+    statusEl.textContent = "还没有音符";
+    return;
+  }
+  openScore(Number(tempoInput.value) || 100);
+});
+
+document.getElementById("scoreClose").addEventListener("click", () => {
+  document.getElementById("scoreModal").classList.remove("open");
+});
+document.getElementById("scoreDownload").addEventListener("click", downloadScoreSVG);
+document.getElementById("scorePrint").addEventListener("click", printScore);
+
 document.getElementById("importMidi").addEventListener("click", () => midiFileInput.click());
 
 async function importMidiFile(file) {
@@ -577,6 +678,23 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === " ") {
     e.preventDefault();
     playBtn.click();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) redo(); else undo();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    redo();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+    e.preventDefault();
+    const n = roll.copySelection();
+    if (n) statusEl.textContent = `已复制 ${n} 个音`;
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+    e.preventDefault();
+    const n = roll.pasteAt(state.playFrom);
+    if (n) statusEl.textContent = `已粘贴 ${n} 个音`;
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+    e.preventDefault();
+    statusEl.textContent = `已选中 ${roll.selectAll()} 个音`;
   }
 });
 

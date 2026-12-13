@@ -220,3 +220,37 @@ body.dragging #dropHint { display: flex; }
   border-radius: 2px;
   pointer-events: none;
 }
+
+#scoreModal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(10, 11, 14, 0.92);
+  flex-direction: column;
+}
+#scoreModal.open { display: flex; }
+
+#scoreBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: #1f2127;
+  border-bottom: 1px solid #33363f;
+}
+#scoreBar span { margin-right: auto; font-weight: 600; }
+
+#scoreBody {
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+}
+#scorePaper {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  background: #fff;
+  border-radius: 4px;
+  color: #000;
+}

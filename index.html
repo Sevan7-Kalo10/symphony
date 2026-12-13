@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>交响乐 · 手搓谱台</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <header>
@@ -22,6 +22,9 @@
   <label>行高 <input id="rowH" type="number" min="8" max="24" step="1" value="13"></label>
   <button id="exportWav">导出 wav</button>
   <button id="exportMidi">导出 MIDI</button>
+  <button id="exportScore">乐谱</button>
+  <button id="exportXML">导出 MusicXML</button>
+  <button id="exportPDF">导出 PDF</button>
   <button id="importMidi">导入 MIDI</button>
   <button id="clear">清空</button>
   <span id="status"></span>
@@ -41,7 +44,17 @@
   </div>
 </div>
 <div id="timeline"><div id="tHead"></div></div>
-<div id="hint">左键空白处加音符，拖动移动，拖右边缘改长度，右键删除。按住 Alt 点已有音符处，可以叠一个同音高的音。键盘上的琴键可以试听。Alt+数字切换轨道，方括号 [ ] 前后切。</div>
-<script type="module" src="js/app.js?v=17"></script>
+<div id="hint">左键空白处加音符，拖动移动，拖右边缘改长度，右键删除。按住 Alt 点已有音符处，可以叠一个同音高的音。键盘上的琴键可以试听。Alt+数字切换轨道，方括号 [ ] 前后切。Ctrl+Z 撤销，Ctrl+Shift+Z / Ctrl+Y 重做，Ctrl+A 全选，Ctrl+C 复制，Ctrl+V 粘到播放起点，Shift+点音加选。</div>
+<div id="scoreModal">
+  <div id="scoreBar">
+    <span>乐谱</span>
+    <button id="scoreDownload">下载 SVG</button>
+    <button id="scorePrint">打印 / 存 PDF</button>
+    <button id="scoreClose">关闭</button>
+  </div>
+  <div id="scoreBody"></div>
+</div>
+<script src="js/vendor/abcjs-basic-min.js"></script>
+<script type="module" src="js/app.js?v=22"></script>
 </body>
 </html>

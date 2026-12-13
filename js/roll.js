@@ -22,6 +22,8 @@ export class PianoRoll {
     this.ghosts = [];
     this.snap = 0.25;
     this.selected = null;
+    this.selection = new Set();
+    this.clipboard = null;
     this.drag = null;
     this.onChange = onChange || (() => {});
     this.onPreview = onPreview || (() => {});
@@ -131,8 +133,16 @@ export class PianoRoll {
       return;
     }
     const hit = this.noteAt(x, y);
+    if (hit && e.shiftKey) {
+      if (this.selection.has(hit)) this.selection.delete(hit);
+      else this.selection.add(hit);
+      this.selected = hit;
+      this.draw();
+      return;
+    }
     if (hit && !e.altKey) {
       const endX = this.keyW + (hit.start + hit.dur) * PPB;
+      if (!this.selection.has(hit)) this.selection.clear();
       this.selected = hit;
       this.drag = {
         mode: x > endX - 7 ? "resize" : "move",
@@ -216,13 +226,52 @@ export class PianoRoll {
   }
 
   deleteSelected() {
-    if (!this.selected) return false;
-    const idx = this.notes.indexOf(this.selected);
-    if (idx >= 0) this.notes.splice(idx, 1);
+    const targets = this.selection.size ? [...this.selection] : (this.selected ? [this.selected] : []);
+    if (!targets.length) return false;
+    for (const n of targets) {
+      const idx = this.notes.indexOf(n);
+      if (idx >= 0) this.notes.splice(idx, 1);
+    }
+    this.selection.clear();
     this.selected = null;
     this.onChange();
     this.draw();
     return true;
+  }
+
+  // 复制选中的音（没选就复制整条轨），记下相对起点
+  copySelection() {
+    const src = this.selection.size ? [...this.selection] : this.notes.slice();
+    if (!src.length) return 0;
+    const anchor = Math.min(...src.map((n) => n.start));
+    this.clipboard = src.map((n) => ({
+      pitch: n.pitch, start: n.start - anchor, dur: n.dur, vel: n.vel,
+    }));
+    return this.clipboard.length;
+  }
+
+  // 从 beat 开始把剪贴板倒进来，粘完自动选中
+  pasteAt(beat) {
+    if (!this.clipboard || !this.clipboard.length) return 0;
+    this.selection.clear();
+    const added = [];
+    for (const c of this.clipboard) {
+      const n = { pitch: c.pitch, start: Math.max(0, beat + c.start), dur: c.dur, vel: c.vel };
+      this.notes.push(n);
+      this.selection.add(n);
+      added.push(n);
+    }
+    this.selected = added[0];
+    this.onChange();
+    this.draw();
+    return added.length;
+  }
+
+  selectAll() {
+    this.selection = new Set(this.notes);
+    this.selected = this.notes[this.notes.length - 1] || null;
+    this.draw();
+    return this.selection.size;
   }
 
   draw() {
@@ -312,9 +361,10 @@ export class PianoRoll {
       const y = rowY(n.pitch);
       const w = Math.max(6, n.dur * PPB - 1);
       const outOfRange = n.pitch < this.low || n.pitch > this.high;
-      g.fillStyle = n === this.selected ? "#f3d9a4" : outOfRange ? "#8a5a5a" : this.color;
+      const sel = this.selection.has(n) || n === this.selected;
+      g.fillStyle = sel ? "#f3d9a4" : outOfRange ? "#8a5a5a" : this.color;
       g.fillRect(x, y + 1, w, rowH - 2);
-      g.strokeStyle = crowded.has(n) ? "#e05252" : n === this.selected ? "#fff2d0" : "rgba(0,0,0,0.35)";
+      g.strokeStyle = crowded.has(n) ? "#e05252" : sel ? "#fff2d0" : "rgba(0,0,0,0.35)";
       g.lineWidth = crowded.has(n) ? 2 : 1;
       g.strokeRect(x + 0.5, y + 1.5, w - 1, rowH - 3);
       g.lineWidth = 1;
