@@ -1,9 +1,9 @@
-import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=24";
-import { PianoRoll } from "./roll.js?v=24";
-import { notesToMidi, parseMidi } from "./midi.js?v=24";
-import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=24";
-import { openScore, downloadScoreSVG, printScore, buildMusicXML } from "./score.js?v=24";
-import { t as tr, getLang, setLang, applyDom } from "./i18n.js?v=24";
+import { InstrumentBank, Player, renderWav, audibleTracks } from "./audio.js?v=26";
+import { PianoRoll } from "./roll.js?v=26";
+import { notesToMidi, parseMidi } from "./midi.js?v=26";
+import { INSTRUMENTS, INSTRUMENT_IDS, getInstrument, hasInstrument } from "./instruments.js?v=26";
+import { openScore, downloadScoreSVG, printScore, buildMusicXML } from "./score.js?v=26";
+import { t as tr, getLang, setLang, applyDom } from "./i18n.js?v=26";
 
 const STORAGE_KEY = "symphony-project-v2";
 const PPB = 56;

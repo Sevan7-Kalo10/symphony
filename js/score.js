@@ -1,7 +1,7 @@
 // 乐谱视图：把当前项目的音轨转成 ABC 记谱，用 abcjs 画成谱，可下载 SVG / 打印成 PDF。
 // ponytail: 只处理 1/16 网格上的音符；同一轨里同起同长的音合成和弦，其余按先后排开。
 
-import { t as tr } from "./i18n.js?v=24";
+import { t as tr } from "./i18n.js?v=26";
 
 // 升/降两套拼法，按调号选一套；降号调里 B♭ 就该写成 B♭，不是 A♯
 const SHARP_TABLE = [["C",0],["C",1],["D",0],["D",1],["E",0],["F",0],["F",1],["G",0],["G",1],["A",0],["A",1],["B",0]];
@@ -171,8 +171,16 @@ function renderVoice(track, barsPerLine) {
   if (parts[parts.length - 1] === "\n") parts.pop();
 
   const mid = g2m(groups);
-  const clef = BASS_INSTRUMENTS.has(track.instrument) || mid < 55 ? "bass" : "treble";
+  const clef = clefFor(groups.flatMap((g) => g.pitches), track.instrument) === "bass" ? "bass" : "treble";
   return { clef, body: parts.join(" ") };
+}
+
+// 谱号：看中位音离哪个谱表的中心更近（高音谱 B4≈71，低音谱 D3≈50）
+function clefFor(pitches, instrument) {
+  if (BASS_INSTRUMENTS.has(instrument)) return "bass";
+  const sorted = pitches.slice().sort((a, b) => a - b);
+  const mid = sorted[Math.floor(sorted.length / 2)] ?? 60;
+  return Math.abs(mid - 71) <= Math.abs(mid - 50) ? "treble" : "bass";
 }
 
 function g2m(groups) {
@@ -302,7 +310,7 @@ export function buildMusicXML(tempo, title = tr("乐谱", "Score")) {
     if (!data) return;
     const mid = (t.notes || []).map((n) => n.pitch).sort((a, b) => a - b);
     const median = mid[Math.floor(mid.length / 2)] || 60;
-    const clef = BASS_INSTRUMENTS.has(t.instrument) || median < 55
+    const clef = clefFor((t.notes || []).map((n) => n.pitch), t.instrument) === "bass"
       ? "<clef><sign>F</sign><line>4</line></clef>"
       : "<clef><sign>G</sign><line>2</line></clef>";
     parts.push({ name: t.name || "轨道", instrument: t.instrument, ...data, clef });
